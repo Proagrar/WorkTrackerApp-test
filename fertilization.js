@@ -607,7 +607,7 @@ async function exportSelectedFertPlans() {
     const ws2 = XLSX.utils.aoa_to_sheet(sheet2);
     applyColWidths(ws2, FERT_EXPORT_SHEET2_WIDTHS);
     XLSX.utils.book_append_sheet(wb, ws2, 'Sheet2');
-    XLSX.writeFile(wb, `izracun_gnojila_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `template_${new Date().toISOString().slice(0, 10)}.xlsx`);
   } catch (err) {
     alert('Napaka pri izvozu: ' + (err.message || err));
   } finally {
@@ -1453,11 +1453,14 @@ let plans = [];
 // status, batch_id, notes). wiz.fields = one entry per field (GERK line),
 // each saved as its own fert_plan row and carrying its own crop_id (picked
 // on the Polje step once 2+ fields are selected — Matej, 2026-11-25: "na 2
-// dodam kulturo pšenica, na preostale 4 pa ajdo"). wiz.groups = one entry
-// per distinct crop_id among wiz.fields (crop, yield, straw, organic,
-// lime, mapFactors, params, fertiliser choice, report_text) — same culture
-// stays one group/one parameter-entry pass; several fields = a batch
-// (batch_id) regardless of how many distinct cultures they end up using.
+// dodam kulturo pšenica, na preostale 4 pa ajdo") AND its own organic
+// fertilizer list + report_text (Matej, 2026-11-27: organic is what was
+// actually spread on THAT GERK, never shared just because fields share a
+// crop). wiz.groups = one entry per distinct crop_id among wiz.fields
+// (crop, yield, straw, lime, mapFactors, params, fertiliser choice) — same
+// culture stays one group/one parameter-entry pass; several fields = a
+// batch (batch_id) regardless of how many distinct cultures they end up
+// using.
 let wiz = null;           // { plan, fields, removedIds, step, maxStep, readOnly, dirty, fieldSources, notice, customerQuery, viewCustomerId }
 
 function todayIso() {
@@ -1541,9 +1544,8 @@ function blankPlanGroup(cropId) {
   const group = {
     crop_id: cropId ?? null, crop_name: cropId ? (cropById(cropId)?.name ?? null) : null, expected_yield_t_per_ha: null, straw_stays: true,
     p_fertilizer_id: s.default_p_fertilizer_id, k_fertilizer_id: s.default_k_fertilizer_id, lime_fertilizer_id: s.default_lime_fertilizer_id,
-    report_text: '', report_edited: false,
     params: { source_settings_id: s.id }, overridden: new Set(),
-    lime: defaultLime(), mapFactors: defaultFactors(), organic: [],
+    lime: defaultLime(), mapFactors: defaultFactors(),
     declarationChecked: false, declarationHint: '', declarationWarning: '',
     fields: [],
   };
@@ -1574,6 +1576,10 @@ function newField(src) {
     id: null, customer_id: src.customer_id, customer_name: src.customer_name ?? '', gerk_code: src.gerk_code,
     field_id: src.field_id ?? null, field_name: src.field_name ?? null, delovni_nalog_gerk_id: src.delovni_nalog_gerk_id,
     crop_id: src.crop_id ?? null, segments: [], segmentsStale: true,
+    // organic fertilizer is a per-GERK fact (what was actually spread on
+    // THIS field), never shared with other fields just because they share
+    // a crop (Matej, 2026-11-27)
+    organic: [], report_text: '', report_edited: false,
   };
 }
 // Slovenian dual/plural: 1 polje, 2 polji, 3–4 polja, 5+ polj (same for accusative)
@@ -1807,13 +1813,21 @@ async function openPlansCombined(ids) {
 async function openPlanGroup(rows, { copy, forceReadOnly }) {
   const p0 = rows[0];
   const confirmed = rows.some(r => r.status === 'potrjeno');
-  const fields = rows.map(g => ({
-    id: copy ? null : g.id, customer_id: g.customer_id, customer_name: customerName(g.customers),
-    gerk_code: g.gerk_code, field_id: g.field_id, field_name: g.field_name, delovni_nalog_gerk_id: g.delovni_nalog_gerk_id,
-    crop_id: g.crop_id ?? null,
-    segments: (g.fert_plan_segment ?? []).sort((a, b) => a.sort_order - b.sort_order).map(s => ({ ...s, lab: null })),
-    segmentsStale: false,
-  }));
+  const fields = rows.map(g => {
+    // organic is this GERK's own fert_plan_organic rows — never the group's
+    // first field's rows (that was the pre-2026-11-27 bug: every field in a
+    // crop group got an identical copy of whichever field loaded first)
+    const organic = (g.fert_plan_organic ?? []).sort((a, b) => a.sort_order - b.sort_order)
+      .map(o => ({ organic_fertilizer_id: o.organic_fertilizer_id, name: o.name, unit: o.unit, amount: o.amount, p2o5_per_unit: o.p2o5_per_unit, k2o_per_unit: o.k2o_per_unit, is_overridden: o.is_overridden }));
+    return {
+      id: copy ? null : g.id, customer_id: g.customer_id, customer_name: customerName(g.customers),
+      gerk_code: g.gerk_code, field_id: g.field_id, field_name: g.field_name, delovni_nalog_gerk_id: g.delovni_nalog_gerk_id,
+      crop_id: g.crop_id ?? null,
+      segments: (g.fert_plan_segment ?? []).sort((a, b) => a.sort_order - b.sort_order).map(s => ({ ...s, lab: null })),
+      segmentsStale: false,
+      organic, report_text: g.report_text ?? '', report_edited: !!g.report_text && g.report_text !== reportText(organic),
+    };
+  });
 
   // one representative row per distinct crop_id → one wiz.groups entry;
   // every already-saved batch used exactly one crop, so this reduces to
@@ -1823,15 +1837,12 @@ async function openPlanGroup(rows, { copy, forceReadOnly }) {
     const grp = {
       crop_id: g.crop_id ?? null, crop_name: g.crop_name, expected_yield_t_per_ha: g.expected_yield_t_per_ha, straw_stays: g.straw_stays ?? true,
       p_fertilizer_id: g.p_fertilizer_id, k_fertilizer_id: g.k_fertilizer_id, lime_fertilizer_id: g.lime_fertilizer_id,
-      report_text: g.report_text ?? '', report_edited: !!g.report_text && g.report_text !== reportText((g.fert_plan_organic ?? []).sort((a, b) => a.sort_order - b.sort_order)),
       params: { ...(params ?? { source_settings_id: defaults.settings.id }) },
       overridden: new Set(params?.overridden_fields ?? []),
       lime: (g.fert_plan_lime_ph ?? []).sort((a, b) => (a.ph_from ?? -1) - (b.ph_from ?? -1))
         .map(r => ({ ph_from: r.ph_from, ph_to: r.ph_to, kg_per_ha: r.kg_per_ha, is_overridden: r.is_overridden })),
       mapFactors: (g.fert_plan_map_factor ?? []).sort((a, b) => b.nutrient.localeCompare(a.nutrient) || a.class_from - b.class_from)
         .map(r => ({ nutrient: r.nutrient, class_from: r.class_from, class_to: r.class_to, factor: r.factor, is_overridden: r.is_overridden })),
-      organic: (g.fert_plan_organic ?? []).sort((a, b) => a.sort_order - b.sort_order)
-        .map(o => ({ organic_fertilizer_id: o.organic_fertilizer_id, name: o.name, unit: o.unit, amount: o.amount, p2o5_per_unit: o.p2o5_per_unit, k2o_per_unit: o.k2o_per_unit, is_overridden: o.is_overridden })),
       declarationChecked: true, declarationHint: '', declarationWarning: '',
       fields: [],
     };
@@ -1976,12 +1987,17 @@ async function applyDeclaration(plan, fields) {
   if (crop && !plan.crop_id) { plan.crop_id = crop.id; plan.crop_name = crop.name; }
   if (d.expected_yield_t_per_ha != null && plan.expected_yield_t_per_ha == null) plan.expected_yield_t_per_ha = d.expected_yield_t_per_ha;
   if (d.straw_stays != null) plan.straw_stays = d.straw_stays;
-  if (d.organic_fertilizer_used && d.organic_fertilizer_amount && !plan.organic.length) {
-    const o = defaults.organics.find(x => x.unit === d.organic_fertilizer_unit);
-    if (o) plan.organic.push({ organic_fertilizer_id: o.id, name: o.name, unit: o.unit, amount: d.organic_fertilizer_amount, p2o5_per_unit: o.p2o5_per_unit, k2o_per_unit: o.k2o_per_unit, is_overridden: false });
+  // organic is entered per field (GERK), not shared across the crop group —
+  // each field prefills only from its OWN declaration, never field[0]'s
+  let anyOrganicHint = false;
+  for (const { f, d: fd } of declared) {
+    if (fd.organic_fertilizer_used && fd.organic_fertilizer_amount && !f.organic.length) {
+      const o = defaults.organics.find(x => x.unit === fd.organic_fertilizer_unit);
+      if (o) { f.organic.push({ organic_fertilizer_id: o.id, name: o.name, unit: o.unit, amount: fd.organic_fertilizer_amount, p2o5_per_unit: o.p2o5_per_unit, k2o_per_unit: o.k2o_per_unit, is_overridden: false }); anyOrganicHint = true; }
+    }
   }
   plan.declarationHint = `Predizpolnjeno iz deklaracije ${d.year}${fields.length > 1 ? ` (GERK ${declared[0].f.gerk_code})` : ''}: kultura „${cropText ?? '—'}“${crop || !cropText ? '' : ' (ni v seznamu kultur — izberi ročno)'}`
-    + (d.organic_fertilizer_used ? `, organsko gnojilo ${d.organic_fertilizer_type ?? ''} ${d.organic_fertilizer_amount ?? ''} ${d.organic_fertilizer_unit ?? ''}` : '') + '. Preveri in po potrebi popravi.';
+    + (anyOrganicHint ? ', organsko gnojilo predizpolnjeno iz deklaracij (po GERK-u)' : '') + '. Preveri in po potrebi popravi.';
   refreshDefaultedParams(plan);
 }
 
@@ -1990,15 +2006,19 @@ const RESULT_KEYS = ['need_p2o5_kg_ha', 'need_k2o_kg_ha', 'p_fert_kg_ha', 'k_fer
   'p_map_factor', 'k_map_factor', 'p_fert_map_kg', 'k_fert_map_kg', 'lime_map_kg', 'used_ph_kcl', 'used_p2o5', 'used_k2o', 'warning'];
 function calculatePlan(plan, fields) {
   const params = Object.fromEntries(Object.entries(plan.params).map(([k, v]) => [k, typeof v === 'string' ? parseNum(v) ?? v : v]));
-  const ctx = {
+  const baseCtx = {
     params, isFollowupYear: plan.is_followup_year, yieldTPerHa: parseNum(plan.expected_yield_t_per_ha),
     lime: plan.lime.map(r => ({ ...r, kg_per_ha: parseNum(r.kg_per_ha) ?? 0 })),
     mapFactors: plan.mapFactors.map(r => ({ ...r, factor: parseNum(r.factor) ?? 1 })),
-    organic: plan.organic.map(o => ({ ...o, amount: parseNum(o.amount), p2o5_per_unit: parseNum(o.p2o5_per_unit), k2o_per_unit: parseNum(o.k2o_per_unit) })),
   };
-  for (const s of fields.flatMap(f => f.segments)) {
-    for (const k of RESULT_KEYS) s[k] = null;
-    if (s.included) Object.assign(s, calculateSegment({ ...s, area_ha: parseNum(s.area_ha) }, ctx));
+  // organic is per field (GERK), not shared across the group — each field
+  // gets its own ctx built from its own organic fertilizer entries
+  for (const f of fields) {
+    const ctx = { ...baseCtx, organic: f.organic.map(o => ({ ...o, amount: parseNum(o.amount), p2o5_per_unit: parseNum(o.p2o5_per_unit), k2o_per_unit: parseNum(o.k2o_per_unit) })) };
+    for (const s of f.segments) {
+      for (const k of RESULT_KEYS) s[k] = null;
+      if (s.included) Object.assign(s, calculateSegment({ ...s, area_ha: parseNum(s.area_ha) }, ctx));
+    }
   }
 }
 
@@ -2016,7 +2036,7 @@ function stepProblem(step, plan, fields) {
   if (step === 2) {
     if (!plan.crop_id) return 'Izberi kulturo.';
     if (!(parseNum(plan.expected_yield_t_per_ha) > 0)) return 'Vpiši pričakovan pridelek (t/ha).';
-    if (plan.organic.some(o => parseNum(o.amount) == null)) return 'Vpiši količino za vsako organsko gnojilo (ali ga odstrani).';
+    if (fields.some(f => f.organic.some(o => parseNum(o.amount) == null))) return 'Vpiši količino za vsako organsko gnojilo (ali ga odstrani).';
   }
   if (step === 3) {
     const missing = PARAM_GROUPS.flatMap(g => g.fields).filter(f => parseNum(plan.params[f.key]) == null).map(f => f.label);
@@ -2035,7 +2055,7 @@ function overriddenFields(plan) {
 async function savePlan({ confirmPlan = false } = {}) {
   const { plan, fields, groups } = wiz;
   for (const g of groups) calculatePlan(effectivePlan(g), g.fields);
-  for (const g of groups) if (!g.report_edited) g.report_text = reportText(g.organic);
+  for (const f of fields) if (!f.report_edited) f.report_text = reportText(f.organic);
   const { data: { user } } = await supabase.auth.getUser();
   // several fields = one batch; the link stays even if it's later cut back to one
   if (fields.length > 1 && !plan.batch_id) plan.batch_id = crypto.randomUUID();
@@ -2064,7 +2084,7 @@ async function saveFieldPlan(plan, field, { user, status, confirmedAt }) {
     expected_yield_t_per_ha: parseNum(plan.expected_yield_t_per_ha), straw_stays: plan.straw_stays,
     p_fertilizer_id: plan.p_fertilizer_id, k_fertilizer_id: plan.k_fertilizer_id, lime_fertilizer_id: plan.lime_fertilizer_id,
     settings_id: plan.params.source_settings_id ?? defaults.settings.id, calculated_at: new Date().toISOString(),
-    report_text: plan.report_text || null, notes: plan.notes || null,
+    report_text: field.report_text || null, notes: plan.notes || null,
   };
   if (field.id) {
     const { error } = await supabase.from('fert_plan').update(row).eq('id', field.id);
@@ -2095,7 +2115,7 @@ async function saveFieldPlan(plan, field, { user, status, confirmedAt }) {
   };
   await replace('fert_plan_lime_ph', plan.lime.map(r => ({ plan_id: planId, ph_from: r.ph_from, ph_to: r.ph_to, kg_per_ha: parseNum(r.kg_per_ha) ?? 0, is_overridden: !!r.is_overridden })));
   await replace('fert_plan_map_factor', plan.mapFactors.map(r => ({ plan_id: planId, nutrient: r.nutrient, class_from: r.class_from, class_to: r.class_to, factor: parseNum(r.factor) ?? 1, is_overridden: !!r.is_overridden })));
-  await replace('fert_plan_organic', plan.organic.map((o, i) => ({ plan_id: planId, organic_fertilizer_id: o.organic_fertilizer_id, name: o.name, unit: o.unit,
+  await replace('fert_plan_organic', field.organic.map((o, i) => ({ plan_id: planId, organic_fertilizer_id: o.organic_fertilizer_id, name: o.name, unit: o.unit,
     amount: parseNum(o.amount) ?? 0, p2o5_per_unit: parseNum(o.p2o5_per_unit) ?? 0, k2o_per_unit: parseNum(o.k2o_per_unit) ?? 0, is_overridden: !!o.is_overridden, sort_order: i })));
   // ph_kcl / p2o5 / k2o are stored as measured; in a follow-up-year plan the
   // raised values are recomputed from them (fert-calc.js), never stored raised
@@ -2163,7 +2183,7 @@ async function prepareStep() {
     if (local === 1) await ensureSegments();
     if (local === 2 && group && !group.declarationChecked && !wiz.readOnly) await applyDeclaration(group, group.fields);
     if (local >= 4) for (const g of wiz.groups) calculatePlan(effectivePlan(g), g.fields);
-    if (local === 5) for (const g of wiz.groups) if (!g.report_edited) g.report_text = reportText(g.organic);
+    if (local === 5) for (const f of wiz.fields) if (!f.report_edited) f.report_text = reportText(f.organic);
   } catch (err) {
     wiz.notice = { kind: 'warn', text: 'Napaka pri nalaganju podatkov: ' + err.message };
   }
@@ -2186,9 +2206,9 @@ function renderWizard() {
   const groupWarning = !group ? '' : wiz.groups.length > 1
     ? `<div class="fert-notice fert-notice--info"><strong>Skupinski načrt za ${nPolj(fields.length)} (${esc(fields.map(f => f.gerk_code).join(', '))}).</strong>
         Razdeljen je v ${wiz.groups.length} skupine po kulturi: ${esc(wiz.groups.map(g => `${g.crop_name || cropById(g.crop_id)?.name || '—'} (${g.fields.length})`).join(', '))}.
-        Organska gnojila in parametri izračuna se vnašajo ločeno za vsako kulturo — izračun je za vsak segment posebej, vsako polje dobi svoj načrt.</div>`
+        Parametri izračuna se vnašajo ločeno za vsako kulturo, organska gnojila pa posebej za vsak GERK — izračun je za vsak segment posebej, vsako polje dobi svoj načrt.</div>`
     : `<div class="fert-notice fert-notice--warn"><strong>Skupinski načrt za ${nPolj(fields.length)} (${esc(fields.map(f => f.gerk_code).join(', '))}).</strong>
-        Vsa polja uporabijo isto kulturo, pričakovan pridelek, organska gnojila in parametre izračuna — izračun pa je za vsak segment posebej, vsako polje dobi svoj načrt.
+        Vsa polja uporabijo isto kulturo, pričakovan pridelek in parametre izračuna — organska gnojila vneseš posebej za vsak GERK. Izračun je za vsak segment posebej, vsako polje dobi svoj načrt.
         Če se polja v čem od tega razlikujejo, jim na seznamu polj dodeli različno kulturo.</div>`;
   const labels = stepLabels();
   const stepper = labels.map((label, i) => {
@@ -2297,7 +2317,7 @@ function renderStepField() {
       <div class="reports-table-wrap"><table class="evidenca-table fert-table">
         <thead><tr><th></th><th>GERK</th><th>Polje</th><th>Nalog</th><th class="fert-num">Segmenti</th><th class="fert-num">Z analizo</th>${multi ? '<th>Kultura</th>' : ''}</tr></thead>
         <tbody>${lineRows}</tbody></table></div>
-      <p class="fert-hint">Izbereš lahko več polj naenkrat — vsako polje dobi svoj načrt. Pustiš lahko vsa z isto kulturo, ali nekaterim dodeliš drugo — vsaka kultura dobi svoj korak za organska gnojila in parametre.</p>
+      <p class="fert-hint">Izbereš lahko več polj naenkrat — vsako polje dobi svoj načrt. Pustiš lahko vsa z isto kulturo, ali nekaterim dodeliš drugo — vsaka kultura dobi svoj korak za parametre; organska gnojila vneseš posebej za vsak GERK znotraj tega koraka.</p>
       ${groupPreview}
     </div>` : ''}
     <div class="fert-card">
@@ -2358,21 +2378,35 @@ function renderStepCrop(plan) {
   const removal = crop && yld
     ? `${fmtKg(yld * (parseNum(plan.params.crop_p2o5_per_t) ?? 0))} P₂O₅ · ${fmtKg(yld * (parseNum(plan.params.crop_k2o_per_t) ?? 0))} K₂O kg/ha`
     : '—';
-  const orgRows = plan.organic.map((o, i) => {
-    const amount = parseNum(o.amount) ?? 0;
-    return `<div class="fert-org-row ${o.is_overridden ? 'fert-param--changed' : ''}">
-      <select class="field-input fert-input" data-org="${i}" data-org-field="organic_fertilizer_id" aria-label="Vrsta organskega gnojila">
-        ${defaults.organics.map(d => `<option value="${esc(d.id)}" ${d.id === o.organic_fertilizer_id ? 'selected' : ''}>${esc(d.name)} (${esc(d.unit)})</option>`).join('')}
-      </select>
-      <label class="fert-inline">Količina <input type="text" inputmode="decimal" class="field-input fert-input fert-input--num" data-org="${i}" data-org-field="amount" value="${esc(fmtInput(o.amount))}"> ${esc(o.unit)}</label>
-      <label class="fert-inline">P₂O₅/enoto <input type="text" inputmode="decimal" class="field-input fert-input fert-input--num" data-org="${i}" data-org-field="p2o5_per_unit" value="${esc(fmtInput(o.p2o5_per_unit))}"></label>
-      <label class="fert-inline">K₂O/enoto <input type="text" inputmode="decimal" class="field-input fert-input fert-input--num" data-org="${i}" data-org-field="k2o_per_unit" value="${esc(fmtInput(o.k2o_per_unit))}"></label>
-      ${changedMark(o.is_overridden, `data-org-reset="${i}"`)}
-      <span class="fert-muted fert-org-total">= ${fmtKg(amount * (parseNum(o.p2o5_per_unit) ?? 0))} P₂O₅ · ${fmtKg(amount * (parseNum(o.k2o_per_unit) ?? 0))} K₂O kg/ha</span>
-      <button type="button" class="btn btn-secondary btn-sm" data-org-remove="${i}" aria-label="Odstrani organsko gnojilo">✕</button>
+  // organic is entered per GERK, not shared across the group — one
+  // sub-block per field, each with its own rows/add/remove (Matej, 2026-11-27)
+  const multiField = plan.fields.length > 1;
+  const orgBlocks = plan.fields.map(f => {
+    const fi = wiz.fields.indexOf(f);
+    const orgRows = f.organic.map((o, i) => {
+      const amount = parseNum(o.amount) ?? 0;
+      return `<div class="fert-org-row ${o.is_overridden ? 'fert-param--changed' : ''}">
+        <select class="field-input fert-input" data-field="${fi}" data-org="${i}" data-org-field="organic_fertilizer_id" aria-label="Vrsta organskega gnojila">
+          ${defaults.organics.map(d => `<option value="${esc(d.id)}" ${d.id === o.organic_fertilizer_id ? 'selected' : ''}>${esc(d.name)} (${esc(d.unit)})</option>`).join('')}
+        </select>
+        <label class="fert-inline">Količina <input type="text" inputmode="decimal" class="field-input fert-input fert-input--num" data-field="${fi}" data-org="${i}" data-org-field="amount" value="${esc(fmtInput(o.amount))}"> ${esc(o.unit)}</label>
+        <label class="fert-inline">P₂O₅/enoto <input type="text" inputmode="decimal" class="field-input fert-input fert-input--num" data-field="${fi}" data-org="${i}" data-org-field="p2o5_per_unit" value="${esc(fmtInput(o.p2o5_per_unit))}"></label>
+        <label class="fert-inline">K₂O/enoto <input type="text" inputmode="decimal" class="field-input fert-input fert-input--num" data-field="${fi}" data-org="${i}" data-org-field="k2o_per_unit" value="${esc(fmtInput(o.k2o_per_unit))}"></label>
+        ${changedMark(o.is_overridden, `data-field="${fi}" data-org-reset="${i}"`)}
+        <span class="fert-muted fert-org-total">= ${fmtKg(amount * (parseNum(o.p2o5_per_unit) ?? 0))} P₂O₅ · ${fmtKg(amount * (parseNum(o.k2o_per_unit) ?? 0))} K₂O kg/ha</span>
+        <button type="button" class="btn btn-secondary btn-sm" data-field="${fi}" data-org-remove="${i}" aria-label="Odstrani organsko gnojilo">✕</button>
+      </div>`;
+    }).join('');
+    const tot = organicTotals(f.organic.map(o => ({ amount: parseNum(o.amount), p2o5_per_unit: parseNum(o.p2o5_per_unit), k2o_per_unit: parseNum(o.k2o_per_unit) })));
+    return `<div class="fert-org-field">
+      ${multiField ? `<h4 class="fert-group-title">${esc(fieldTitle(f))}</h4>` : ''}
+      ${orgRows || '<p class="fert-hint">Brez organskih gnojil.</p>'}
+      <div class="fert-actions fert-actions--start">
+        <button type="button" class="btn btn-secondary btn-sm" data-field="${fi}" data-org-add>+ Dodaj organsko gnojilo</button>
+        ${f.organic.length ? `<span class="fert-muted">Skupaj: ${fmtKg(tot.p2o5)} P₂O₅ · ${fmtKg(tot.k2o)} K₂O kg/ha</span>` : ''}
+      </div>
     </div>`;
   }).join('');
-  const tot = organicTotals(plan.organic.map(o => ({ amount: parseNum(o.amount), p2o5_per_unit: parseNum(o.p2o5_per_unit), k2o_per_unit: parseNum(o.k2o_per_unit) })));
   return `
     ${plan.declarationHint ? `<div class="fert-notice fert-notice--info">${esc(plan.declarationHint)}</div>` : ''}
     ${plan.declarationWarning ? `<div class="fert-notice fert-notice--warn">${esc(plan.declarationWarning)}</div>` : ''}
@@ -2398,12 +2432,8 @@ function renderStepCrop(plan) {
       <p class="fert-hint">Odvzem na tono pridelka pride iz seznama kultur (pri „NE“ vrednosti z odvozom slame); v naslednjem koraku ga lahko spremeniš samo za ta načrt.</p>
     </div>
     <div class="fert-card">
-      <h3 class="fert-card-title">Organska gnojila</h3>
-      ${orgRows || '<p class="fert-hint">Brez organskih gnojil.</p>'}
-      <div class="fert-actions fert-actions--start">
-        <button type="button" class="btn btn-secondary btn-sm" data-org-add>+ Dodaj organsko gnojilo</button>
-        ${plan.organic.length ? `<span class="fert-muted">Skupaj: ${fmtKg(tot.p2o5)} P₂O₅ · ${fmtKg(tot.k2o)} K₂O kg/ha</span>` : ''}
-      </div>
+      <h3 class="fert-card-title">Organska gnojila${multiField ? ' (posebej za vsak GERK)' : ''}</h3>
+      ${orgBlocks}
     </div>`;
 }
 
@@ -2443,7 +2473,7 @@ function renderStepParams(plan) {
       <span class="fert-muted">${r.class_to == null ? `${r.class_from}+` : `${r.class_from}–${r.class_to}`}</span>
       <input type="text" inputmode="decimal" class="field-input fert-input fert-input--num" data-factor="${i}" value="${esc(fmtInput(r.factor))}" aria-label="Faktor ${nutrient} razred ${r.class_from}"></label>`).join('');
   const advancedChanged = plan.lime.some(r => r.is_overridden) || plan.mapFactors.some(r => r.is_overridden);
-  const anyChanged = plan.overridden.size || advancedChanged || plan.organic.some(o => o.is_overridden);
+  const anyChanged = plan.overridden.size || advancedChanged || plan.fields.some(f => f.organic.some(o => o.is_overridden));
   return `
     <div class="fert-notice fert-notice--info">Vrednosti so privzete iz Nastavitev. Spremembe veljajo samo za ta načrt in se shranijo skupaj z njim.
       ${anyChanged && !wiz.readOnly ? ' <button type="button" class="btn btn-secondary btn-sm" data-wiz="reset-all">Ponastavi vse na privzeto</button>' : ''}</div>
@@ -2474,11 +2504,13 @@ function renderStepResult() {
     const allSegs = perField.flatMap(x => x.segs);
     const withinGroup = perField.length > 1;
     const pName = esc(g.params.p_fertilizer_name ?? 'P gnojilo'), kName = esc(g.params.k_fertilizer_name ?? 'K gnojilo'), lName = esc(g.params.lime_fertilizer_name ?? 'Apno');
-    const changedCount = g.overridden.size + g.lime.filter(r => r.is_overridden).length + g.mapFactors.filter(r => r.is_overridden).length + g.organic.filter(o => o.is_overridden).length;
+    const changedCount = g.overridden.size + g.lime.filter(r => r.is_overridden).length + g.mapFactors.filter(r => r.is_overridden).length
+      + g.fields.reduce((n, f) => n + f.organic.filter(o => o.is_overridden).length, 0);
     // Easy to skip and it changes everything (Zore: 75 m³ slurry covers the
-    // whole K need) — so say it out loud next to the result.
-    const noOrganic = !g.organic.some(o => (parseNum(o.amount) ?? 0) > 0);
-    const organicWarning = noOrganic ? `<div class="fert-notice fert-notice--warn"><strong>Izračun ne vključuje organskih gnojil${label ? ` (${esc(label)})` : ''}.</strong>
+    // whole K need) — so say it out loud next to the result, naming which
+    // GERK(s) in this crop group have none (organic is per-field now).
+    const fieldsNoOrganic = g.fields.filter(f => !f.organic.some(o => (parseNum(o.amount) ?? 0) > 0));
+    const organicWarning = fieldsNoOrganic.length ? `<div class="fert-notice fert-notice--warn"><strong>Izračun ne vključuje organskih gnojil${label ? ` (${esc(label)})` : ''}${withinGroup ? ` za: ${fieldsNoOrganic.map(f => esc(f.gerk_code)).join(', ')}` : ''}.</strong>
         Če bo stranka gnojila z gnojem ali gnojevko, jih vpiši v koraku Kultura — odštejejo se od potrebe po P₂O₅ in K₂O.
         ${wiz.readOnly ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-step="${groupStepIndex(g, 2)}">Dodaj organska gnojila</button>`}</div>` : '';
     const gerkCell = (f, i) => withinGroup ? `<td class="fert-muted">${i === 0 ? esc(f.gerk_code) : ''}</td>` : '';
@@ -2523,14 +2555,15 @@ function renderStepResult() {
 }
 
 function renderStepFinish() {
-  const { plan, groups } = wiz;
-  const multiGroup = groups.length > 1;
-  const reportBlocks = groups.map(g => {
-    const label = multiGroup ? (g.crop_name || cropById(g.crop_id)?.name || '—') : '';
-    const gid = esc(g.crop_id ?? '');
-    return `<label class="fert-field fert-field--full"><span class="field-label">Besedilo za poročilo${label ? ` — ${esc(label)}` : ''}${g.report_edited ? '' : ' (samodejno iz organskih gnojil)'}</span>
-      <textarea class="field-input fert-textarea" rows="3" data-wiz-input="report_text" data-report-group="${gid}">${esc(g.report_text)}</textarea></label>
-      ${g.report_edited && !wiz.readOnly ? `<div><button type="button" class="btn btn-secondary btn-sm" data-wiz="report-auto" data-report-group="${gid}">Samodejno besedilo</button></div>` : ''}`;
+  const { plan, fields } = wiz;
+  // one report block per GERK — organic (what the auto text is derived
+  // from) is per field now, so a single shared per-crop text no longer fits
+  const multi = fields.length > 1;
+  const reportBlocks = fields.map((f, fi) => {
+    const label = multi ? fieldTitle(f) : '';
+    return `<label class="fert-field fert-field--full"><span class="field-label">Besedilo za poročilo${label ? ` — ${esc(label)}` : ''}${f.report_edited ? '' : ' (samodejno iz organskih gnojil)'}</span>
+      <textarea class="field-input fert-textarea" rows="3" data-wiz-input="report_text" data-field="${fi}">${esc(f.report_text)}</textarea></label>
+      ${f.report_edited && !wiz.readOnly ? `<div><button type="button" class="btn btn-secondary btn-sm" data-wiz="report-auto" data-field="${fi}">Samodejno besedilo</button></div>` : ''}`;
   }).join('');
   return `<div class="fert-card">
     <h3 class="fert-card-title">Zaključek</h3>
@@ -2608,13 +2641,13 @@ els.views.wizard.addEventListener('click', async event => {
     group.overridden.clear();
     group.lime = defaultLime();
     group.mapFactors = defaultFactors();
-    for (const o of group.organic) { const d = organicById(o.organic_fertilizer_id); if (d) Object.assign(o, { p2o5_per_unit: d.p2o5_per_unit, k2o_per_unit: d.k2o_per_unit, is_overridden: false }); }
+    for (const f of group.fields) for (const o of f.organic) { const d = organicById(o.organic_fertilizer_id); if (d) Object.assign(o, { p2o5_per_unit: d.p2o5_per_unit, k2o_per_unit: d.k2o_per_unit, is_overridden: false }); }
     refreshDefaultedParams(group); markDirty(); return renderWizard();
   }
   if (action === 'report-auto') {
-    const gid = t.closest('[data-wiz]')?.dataset.reportGroup ?? '';
-    const g = wiz.groups.find(x => String(x.crop_id ?? '') === gid) ?? group;
-    g.report_edited = false; g.report_text = reportText(g.organic); markDirty(); return renderWizard();
+    const f = wiz.fields[Number(t.closest('[data-wiz]')?.dataset.field)];
+    if (f) { f.report_edited = false; f.report_text = reportText(f.organic); }
+    markDirty(); return renderWizard();
   }
 
   const toggle = t.closest('[data-wiz-toggle]');
@@ -2627,18 +2660,25 @@ els.views.wizard.addEventListener('click', async event => {
   if (paramReset) { group.overridden.delete(paramReset.dataset.paramReset); refreshDefaultedParams(group); markDirty(); return renderWizard(); }
   const orgReset = t.closest('[data-org-reset]');
   if (orgReset) {
-    const o = group.organic[Number(orgReset.dataset.orgReset)];
+    const f = wiz.fields[Number(orgReset.dataset.field)];
+    const o = f?.organic[Number(orgReset.dataset.orgReset)];
     const d = organicById(o?.organic_fertilizer_id);
     if (d) Object.assign(o, { p2o5_per_unit: d.p2o5_per_unit, k2o_per_unit: d.k2o_per_unit, is_overridden: false });
     markDirty(); return renderWizard();
   }
-  if (t.closest('[data-org-add]')) {
+  const orgAdd = t.closest('[data-org-add]');
+  if (orgAdd) {
+    const f = wiz.fields[Number(orgAdd.dataset.field)];
     const d = defaults.organics[0];
-    if (d) group.organic.push({ organic_fertilizer_id: d.id, name: d.name, unit: d.unit, amount: null, p2o5_per_unit: d.p2o5_per_unit, k2o_per_unit: d.k2o_per_unit, is_overridden: false });
+    if (f && d) f.organic.push({ organic_fertilizer_id: d.id, name: d.name, unit: d.unit, amount: null, p2o5_per_unit: d.p2o5_per_unit, k2o_per_unit: d.k2o_per_unit, is_overridden: false });
     markDirty(); return renderWizard();
   }
   const orgRemove = t.closest('[data-org-remove]');
-  if (orgRemove) { group.organic.splice(Number(orgRemove.dataset.orgRemove), 1); markDirty(); return renderWizard(); }
+  if (orgRemove) {
+    const f = wiz.fields[Number(orgRemove.dataset.field)];
+    if (f) f.organic.splice(Number(orgRemove.dataset.orgRemove), 1);
+    markDirty(); return renderWizard();
+  }
 });
 
 // ── Kultura: type-to-search picker (Matej, 2026-10-29) ───────
@@ -2754,8 +2794,9 @@ els.views.wizard.addEventListener('input', event => {
   }
   if (t.dataset.wizInput === 'expected_yield_t_per_ha') { group.expected_yield_t_per_ha = t.value; markDirty(); return; }
   if (t.dataset.wizInput === 'report_text') {
-    const g = wiz.groups.find(x => String(x.crop_id ?? '') === (t.dataset.reportGroup ?? '')) ?? group;
-    g.report_text = t.value; g.report_edited = true; markDirty(); return;
+    const f = wiz.fields[Number(t.dataset.field)];
+    if (f) { f.report_text = t.value; f.report_edited = true; }
+    markDirty(); return;
   }
   if (t.dataset.wizInput === 'notes') { plan.notes = t.value; markDirty(); return; }
   if (t.dataset.param) {
@@ -2768,7 +2809,9 @@ els.views.wizard.addEventListener('input', event => {
   }
   if (t.dataset.seg != null && t.dataset.segField === 'area_ha') { wiz.fields[Number(t.dataset.field)].segments[Number(t.dataset.seg)].area_ha = t.value; markDirty(); return; }
   if (t.dataset.org != null && t.dataset.orgField !== 'organic_fertilizer_id') {
-    const o = group.organic[Number(t.dataset.org)];
+    const f = wiz.fields[Number(t.dataset.field)];
+    const o = f?.organic[Number(t.dataset.org)];
+    if (!o) return;
     o[t.dataset.orgField] = t.value;
     const d = organicById(o.organic_fertilizer_id);
     o.is_overridden = !!d && (!sameNum(parseNum(o.p2o5_per_unit), d.p2o5_per_unit) || !sameNum(parseNum(o.k2o_per_unit), d.k2o_per_unit));
@@ -2831,9 +2874,10 @@ els.views.wizard.addEventListener('change', event => {
     markDirty(); return renderWizard();
   }
   if (t.dataset.org != null && t.dataset.orgField === 'organic_fertilizer_id') {
-    const o = group.organic[Number(t.dataset.org)];
+    const f = wiz.fields[Number(t.dataset.field)];
+    const o = f?.organic[Number(t.dataset.org)];
     const d = organicById(t.value);
-    if (d) Object.assign(o, { organic_fertilizer_id: d.id, name: d.name, unit: d.unit, p2o5_per_unit: d.p2o5_per_unit, k2o_per_unit: d.k2o_per_unit, is_overridden: false });
+    if (o && d) Object.assign(o, { organic_fertilizer_id: d.id, name: d.name, unit: d.unit, p2o5_per_unit: d.p2o5_per_unit, k2o_per_unit: d.k2o_per_unit, is_overridden: false });
     markDirty(); return renderWizard();
   }
   if (t.dataset.org != null) { markDirty(); return renderWizard(); } // refresh the row's "= … kg/ha" and the marker

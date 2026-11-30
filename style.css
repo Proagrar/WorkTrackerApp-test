@@ -3746,6 +3746,8 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .fert-seg-btn:disabled { cursor: default; }
 
 .fert-org-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-light); border-radius: var(--radius-sm); }
+.fert-org-row + .fert-org-row { margin-top: var(--space-3); }
+.fert-org-field + .fert-org-field { margin-top: var(--space-7); padding-top: var(--space-7); border-top: 1px solid var(--border-light); }
 .fert-org-row > select { width: auto; flex: 0 1 260px; }
 .fert-inline { display: inline-flex; align-items: center; gap: var(--space-3); font-size: .8125rem; color: var(--text-secondary); }
 .fert-org-total { flex: 1 1 200px; text-align: right; font-size: .8125rem; }

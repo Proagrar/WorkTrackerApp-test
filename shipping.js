@@ -48,6 +48,8 @@ const els = {
   segRows: document.getElementById('sledSegRows'),
   segStatusFilterBtn: document.getElementById('sledSegStatusFilterBtn'),
   segStatusFilterMenu: document.getElementById('sledSegStatusFilterMenu'),
+  segShipDateFrom: document.getElementById('sledSegShipDateFrom'),
+  segShipDateTo: document.getElementById('sledSegShipDateTo'),
   segHideBoxedCb: document.getElementById('sledSegHideBoxedCb'),
   segSelectAllCb: document.getElementById('sledSegSelectAllCb'),
   segSelectionBar: document.getElementById('sledSegSelectionBar'),
@@ -113,6 +115,16 @@ function fmtPlainDate(isoDate) {
 }
 function earliest(dates) { return dates.length ? dates.slice().sort()[0] : null; }
 function latest(dates) { return dates.length ? dates.slice().sort().at(-1) : null; }
+// Export filenames default to the shipment's own sent_at date, not the
+// export's own date (Matej, 2026-11-30) — a box exported days after it was
+// actually sent should still be named for when it shipped. Several boxes
+// at once use the latest of their sent_at dates; a box not yet sent falls
+// back to today.
+function shipmentDateForFilename(boxList) {
+  const sentDates = boxList.map(b => b.sent_at).filter(Boolean);
+  const d = latest(sentDates);
+  return (d ? new Date(d) : new Date()).toLocaleDateString('en-CA');
+}
 
 // Same fade/slide modal open-close as app.js's showModalAnimated/
 // hideModalAnimated — small local copy, not worth importing across modules
@@ -658,6 +670,12 @@ function filteredSegmentRows() {
     if (qSeg && !String(s.sample_no ?? '').toLowerCase().includes(qSeg)) return false;
     if (qGerk && !`${g.gerk_code ?? ''} ${g.fields?.name ?? ''}`.toLowerCase().includes(qGerk)) return false;
     if (qStranka && !customerName(o.customers).toLowerCase().includes(qStranka)) return false;
+    // sent_at is a timestamptz — compare only the local calendar-date part,
+    // not the full timestamp, or "Do <today>" would exclude a box sent
+    // today after midnight local time.
+    const shipDate = s.sample_boxes?.sent_at ? new Date(s.sample_boxes.sent_at).toLocaleDateString('en-CA') : null;
+    if (els.segShipDateFrom.value && (!shipDate || shipDate < els.segShipDateFrom.value)) return false;
+    if (els.segShipDateTo.value && (!shipDate || shipDate > els.segShipDateTo.value)) return false;
     return true;
   });
 }
@@ -675,6 +693,7 @@ const SEG_COLUMNS = [
   { key: 'vzorceno',  label: 'Vzorčeno',   value: r => firstFieldStart(r.order) },
   { key: 'vzorcenje', label: 'Vzorčenje',  value: r => r.sample.sampling_note },
   { key: 'posiljka',  label: 'Pošiljka',   value: r => r.sample.sample_boxes?.label },
+  { key: 'pdatum',    label: 'Datum pošiljke', value: r => r.sample.sample_boxes?.sent_at },
   { key: 'status',    label: 'Status',     value: r => orderStatusLabel(r.order) },
 ];
 function renderSegHead() {
@@ -724,7 +743,7 @@ function renderSegmentRows() {
   renderSegHead();
   const rows = sortSegmentRows(filteredSegmentRows());
   if (!rows.length) {
-    els.segRows.innerHTML = `<tr><td colspan="11" class="fert-empty">${orders.length ? 'Ni zadetkov.' : 'Ni naročil.'}</td></tr>`;
+    els.segRows.innerHTML = `<tr><td colspan="12" class="fert-empty">${orders.length ? 'Ni zadetkov.' : 'Ni naročil.'}</td></tr>`;
     updateSegSelectAllState([]);
     return;
   }
@@ -753,6 +772,7 @@ function renderSegmentRows() {
       <td>${samplingDate ? esc(fmtDate(samplingDate)) : '—'}</td>
       <td><select class="sample-field-input sled-seg-vzorcenje" data-sample-id="${esc(s.id)}">${opts}</select></td>
       <td><select class="sample-field-input sled-seg-box-select" data-box-select="${esc(s.id)}" ${locked ? 'disabled' : ''}>${boxSelectHtml(s)}</select></td>
+      <td>${s.sample_boxes?.sent_at ? esc(fmtDate(s.sample_boxes.sent_at)) : '—'}</td>
       <td><div class="sled-status-cell">${statusStepperSvg(label)}<span class="fert-badge ${cls}">${esc(label)}</span></div></td>
     </tr>`;
   }).join('');
@@ -761,6 +781,8 @@ function renderSegmentRows() {
 els.segSearchSeg.addEventListener('input', renderSegmentRows);
 els.segSearchGerk.addEventListener('input', renderSegmentRows);
 els.segSearchStranka.addEventListener('input', renderSegmentRows);
+els.segShipDateFrom.addEventListener('change', renderSegmentRows);
+els.segShipDateTo.addEventListener('change', renderSegmentRows);
 els.segHideBoxedCb.addEventListener('change', renderSegmentRows);
 // Row click opens the segment's own order (same modal as the Naročila
 // view) — the checkbox and the Vzorčenje/Pošiljka <select>s must not also
@@ -1445,7 +1467,7 @@ function exportSelectedBoxesSimple(boxList) {
   const lines = [['Order', 'Segment'].map(csvField).join(';')];
   for (const it of items) lines.push([it.stevilka ?? '', it.sample_no ?? ''].map(csvField).join(';'));
   const csv = '﻿' + lines.join('\r\n');
-  downloadTextFile(`shipment_export_${new Date().toISOString().slice(0, 10)}.csv`, csv, 'text/csv;charset=utf-8');
+  downloadTextFile(`shipment_export_${shipmentDateForFilename(boxList)}.csv`, csv, 'text/csv;charset=utf-8');
 }
 
 // xlsx matching Proagrar's existing manual submission form exactly
@@ -1489,7 +1511,7 @@ async function exportEurofinsBoxes(boxList) {
   ws['!cols'] = [{ wch: 32 }, { wch: 20 }, { wch: 20 }, { wch: 16 }, { wch: 10 }, { wch: 14 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Samples');
-  XLSX.writeFile(wb, `Eurofins_sample_list_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.writeFile(wb, `Eurofins_sample_list_${shipmentDateForFilename(boxList)}.xlsx`);
 }
 
 function buildSledBoxSelectionBar() {
