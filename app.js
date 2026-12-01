@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.161';
+const APP_VERSION = 'v4.163';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -6006,6 +6006,18 @@ mapModal.addEventListener('click', e => { if (e.target === mapModal) closeMapMod
 
 // ── Tabs ───────────────────────────────────────────────────────
 function switchTab(tab) {
+  // Every floating selection bar (.wlg-selection-bar) in this app is a
+  // fixed-position element living outside its tab's own panel, so hiding
+  // that panel below doesn't hide the bar — it stays floating over
+  // whichever tab is switched to next unless its selection is explicitly
+  // cleared here first (Matej, 2026-12-01: found via the Sledenje case,
+  // confirmed the same root cause applies to every tab with one of these
+  // bars — see clearWoSelection/clearGerkSelection here and
+  // window.fertClearSelections/sledenjeClearSelections in the other
+  // modules).
+  if (currentTab === 'nalogi' && tab !== 'nalogi') { clearWoSelection(); clearGerkSelection(); }
+  if (currentTab === 'sledenje' && tab !== 'sledenje') window.sledenjeClearSelections?.();
+  if (currentTab === 'gnojilni' && tab !== 'gnojilni') window.fertClearSelections?.();
   currentTab = tab;
   tabEvidenca.classList.toggle('tab-btn--active', tab === 'evidenca');
   tabNalogi.classList.toggle('tab-btn--active', tab === 'nalogi');

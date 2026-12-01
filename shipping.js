@@ -1566,3 +1566,17 @@ els.tab.addEventListener('click', loadAll);
 // module — set as soon as this module loads (script order in app.html
 // guarantees app.js's own window.* assignments run first).
 window.sledenjeRefreshOrders = loadAll;
+
+// Called from app.js's switchTab() when navigating away from this tab
+// entirely — the three floating selection bars (clearSelection/
+// clearSegSelection/clearBoxSelection) are fixed-position elements outside
+// #panelSledenje, so hiding that panel alone doesn't hide them (same root
+// cause as the Naročila/Segmenti/Škatle subnav fix above, Matej,
+// 2026-11-19); this just reuses the same three clear functions when the
+// whole tab, not just its subview, is switched away from (Matej,
+// 2026-12-01: bar stayed visible over Delovni nalogi after switching tabs).
+window.sledenjeClearSelections = () => {
+  clearSelection();
+  clearSegSelection();
+  clearBoxSelection();
+};

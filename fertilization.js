@@ -136,6 +136,11 @@ function showView(view) {
   els.importOpenBtn.hidden = view !== 'lab';
   els.newPlanBtn.hidden = view !== 'plans';
   if (view !== 'wizard') els.fieldSelectionBar.classList.remove('wlg-selection-bar--visible');
+  // Same fix as the wizard field bar above, for the Načrti list's own
+  // floating bar — leaving it selected and switching to Analize tal/
+  // Nastavitve/Uvoz left it floating over those views too (Matej,
+  // 2026-12-01, found while auditing every .wlg-selection-bar in the app).
+  if (view !== 'plans') clearPlanSelection();
   if (view === 'lab') {
     if (!labLoaded) loadLabResults();
     else loadLabPlans().then(renderLabResults); // a plan may have been made or confirmed meanwhile
@@ -2888,3 +2893,16 @@ els.views.wizard.addEventListener('change', event => {
     refreshDefaultedParams(group); markDirty(); return renderWizard();
   }
 });
+
+// Called from app.js's switchTab() when navigating away from this tab
+// entirely. showView() above already hides/clears these two floating bars
+// on an in-module view change (plans/wizard/lab/settings/import), but none
+// of that runs when a different TOP-LEVEL tab is clicked — so without this,
+// a selection left checked here kept its bar floating over whichever tab
+// came next (Matej, 2026-12-01, same root cause as the Sledenje fix).
+// Only hides the wizard's own field-selection bar, never resets `wiz` — an
+// in-progress plan must survive a tab switch.
+window.fertClearSelections = () => {
+  clearPlanSelection();
+  els.fieldSelectionBar.classList.remove('wlg-selection-bar--visible');
+};
