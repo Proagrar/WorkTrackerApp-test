@@ -1,4 +1,4 @@
-const CACHE = 'worktracker-v4.166';
+const CACHE = 'worktracker-v4.167';
 const SHELL = [
   './index.html',
   './app.html',

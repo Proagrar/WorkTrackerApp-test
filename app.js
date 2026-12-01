@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.166';
+const APP_VERSION = 'v4.167';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -6133,6 +6133,7 @@ const WO_SORT_COLUMNS = [
   { key: 'stranka',  label: 'Stranka' },
   { key: 'trajanje', label: 'Čas', center: true },
   { key: 'gerki',    label: 'GERKI', center: true },
+  { key: 'segmenti', label: 'Št. seg.', center: true },
   { key: 'ha',       label: 'Ha' },
   { key: 'izvajalec', label: 'Izvajalec' },
   { key: 'status',   label: 'Status' },
@@ -6152,6 +6153,7 @@ function sortWorkOrderRows(rows) {
       case 'stranka':  cmp = a.stranka.localeCompare(b.stranka); break;
       case 'trajanje': cmp = a.totalMinutes - b.totalMinutes; break;
       case 'gerki':    cmp = a.gerkCount - b.gerkCount; break;
+      case 'segmenti': cmp = a.segCount - b.segCount; break;
       case 'ha':       cmp = a.totalHa - b.totalHa; break;
       case 'izvajalec': cmp = a.izvajalec.localeCompare(b.izvajalec); break;
       case 'status':   cmp = (WO_STATUS_ORDER[a.status] ?? 99) - (WO_STATUS_ORDER[b.status] ?? 99); break;
@@ -6284,6 +6286,7 @@ function renderWorkOrders() {
       stranka:      wo.customers?.naziv || wo.customers?.company_name || '—',
       totalMinutes: workOrderDurations[wo.id] || 0,
       gerkCount:    gerks.length,
+      segCount:     gerks.reduce((s, g) => s + (g.delovni_nalogi_vzorci || []).length, 0),
       totalHa:      workOrderTotalHa(wo),
       izvajalec:    wo.profiles?.full_name || '—',
       status:       wo.status,
@@ -6321,6 +6324,7 @@ function renderWorkOrders() {
         <span class="wo-c-stranka">${escHtml(r.stranka)}</span>
         <span class="wo-c-duration">${r.totalMinutes > 0 ? fmtHM(r.totalMinutes) : '—'}</span>
         <span class="wo-c-gerki">${r.gerkCount || '—'}</span>
+        <span class="wo-c-segmenti">${r.segCount || '—'}</span>
         <span class="lc-ha">${haStr}</span>
         <span class="wo-c-izvajalec">${escHtml(r.izvajalec)}</span>
         <span class="wo-status-badge wo-status--${slugStatus(r.status)}">${escHtml(r.status)}</span>
