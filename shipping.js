@@ -694,6 +694,14 @@ const SEG_COLUMNS = [
   { key: 'vzorcenje', label: 'Vzorčenje',  value: r => r.sample.sampling_note },
   { key: 'posiljka',  label: 'Pošiljka',   value: r => r.sample.sample_boxes?.label },
   { key: 'pdatum',    label: 'Datum pošiljke', value: r => r.sample.sample_boxes?.sent_at },
+  // This segment's own state (box/sent/result) — deliberately separate
+  // from "Status" below, which is the whole order's aggregated status
+  // (Matej, 2026-12-01: one segment having a result already pushes the
+  // ORDER to "Delno prejeta analiza" even though a sibling segment in the
+  // same box is only itself "Poslano" — confusing without seeing both).
+  // Same segmentLabel()/segmentBadgeClass() already used in the order
+  // modal's own segment rows, reused here instead of a parallel copy.
+  { key: 'segstatus', label: 'Stanje vzorca', value: r => segmentLabel(r.sample) },
   { key: 'status',    label: 'Status',     value: r => orderStatusLabel(r.order) },
 ];
 function renderSegHead() {
@@ -743,7 +751,7 @@ function renderSegmentRows() {
   renderSegHead();
   const rows = sortSegmentRows(filteredSegmentRows());
   if (!rows.length) {
-    els.segRows.innerHTML = `<tr><td colspan="12" class="fert-empty">${orders.length ? 'Ni zadetkov.' : 'Ni naročil.'}</td></tr>`;
+    els.segRows.innerHTML = `<tr><td colspan="13" class="fert-empty">${orders.length ? 'Ni zadetkov.' : 'Ni naročil.'}</td></tr>`;
     updateSegSelectAllState([]);
     return;
   }
@@ -773,6 +781,7 @@ function renderSegmentRows() {
       <td><select class="sample-field-input sled-seg-vzorcenje" data-sample-id="${esc(s.id)}">${opts}</select></td>
       <td><select class="sample-field-input sled-seg-box-select" data-box-select="${esc(s.id)}" ${locked ? 'disabled' : ''}>${boxSelectHtml(s)}</select></td>
       <td>${s.sample_boxes?.sent_at ? esc(fmtDate(s.sample_boxes.sent_at)) : '—'}</td>
+      <td><span class="fert-badge ${segmentBadgeClass(s)}">${esc(segmentLabel(s))}</span></td>
       <td><div class="sled-status-cell">${statusStepperSvg(label)}<span class="fert-badge ${cls}">${esc(label)}</span></div></td>
     </tr>`;
   }).join('');
