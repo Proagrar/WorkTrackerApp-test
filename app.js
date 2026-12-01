@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.169';
+const APP_VERSION = 'v4.170';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -4120,7 +4120,7 @@ async function updateSampleNo(inputEl) {
   } catch (e) {
     // 23505 = unique_violation on (delovni_nalog_gerk_id, sample_no) — same
     // constraint as addSample, hit here if renamed to a number already in use.
-    showFormError(e.code === '23505'
+    alert(e.code === '23505'
       ? 'Ta št. segmenta je znotraj GERK-a že v uporabi.'
       : (e.message || 'Napaka pri shranjevanju.'));
     if (sample) inputEl.value = sample.sample_no;
@@ -4172,7 +4172,7 @@ async function updateSampleComment(inputEl) {
     inputEl.closest('tr')?.classList.toggle('wlg-sample-row--flagged', flagged);
     refreshGerkFlagDot(inputEl.closest('.wlg-row'));
   } catch (e) {
-    showFormError(e.message || 'Napaka pri shranjevanju.');
+    alert(e.message || 'Napaka pri shranjevanju.');
     if (sample) inputEl.value = sample.comment || '';
   } finally {
     inputEl.disabled = false;
@@ -4198,7 +4198,7 @@ async function updateSampleVzorcenje(selectEl) {
     selectEl.closest('tr')?.classList.toggle('wlg-sample-row--flagged', flagged);
     refreshGerkFlagDot(selectEl.closest('.wlg-row'));
   } catch (e) {
-    showFormError(e.message || 'Napaka pri shranjevanju.');
+    alert(e.message || 'Napaka pri shranjevanju.');
     if (sample) selectEl.value = sample.sampling_note || '';
   } finally {
     selectEl.disabled = false;
@@ -4218,7 +4218,7 @@ async function updateSampleGlobina(selectEl) {
     if (error) throw error;
     if (sample) sample.sampling_depth_cm = value;
   } catch (e) {
-    showFormError(e.message || 'Napaka pri shranjevanju.');
+    alert(e.message || 'Napaka pri shranjevanju.');
     if (sample) selectEl.value = sample.sampling_depth_cm ?? '';
   } finally {
     selectEl.disabled = false;
