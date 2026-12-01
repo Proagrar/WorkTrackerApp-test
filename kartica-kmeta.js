@@ -14,7 +14,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const CUSTOMER_COLS = 'id, naziv, company_name, contact_name, email, phone, '
-  + 'address_street, address_post_code, address_city, vat_number, region, country';
+  + 'address_street, address_post_code, address_city, vat_number, region, country, farm_type';
 
 const els = {
   tab: document.getElementById('tabKartica'),
@@ -211,6 +211,7 @@ function renderCustomerInfo() {
   if (customer.vat_number) lines.push(`ID za DDV: ${customer.vat_number}`);
   const regionLine = [customer.region, customer.country].filter(Boolean).join(', ');
   if (regionLine) lines.push(regionLine);
+  if (customer.farm_type) lines.push(customer.farm_type);
 
   els.customerInfo.innerHTML = `
     <div class="kartica-customer-info-head">

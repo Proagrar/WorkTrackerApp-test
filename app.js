@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.167';
+const APP_VERSION = 'v4.168';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -272,6 +272,7 @@ const editCustPostCode     = document.getElementById('editCustPostCode');
 const editCustCity         = document.getElementById('editCustCity');
 const editCustCountry      = document.getElementById('editCustCountry');
 const editCustRegion       = document.getElementById('editCustRegion');
+const editCustFarmType     = document.getElementById('editCustFarmType');
 const editCustSalesPerson  = document.getElementById('editCustSalesPerson');
 const editCustPartnerId    = document.getElementById('editCustPartnerId');
 const editCustNotes        = document.getElementById('editCustNotes');
@@ -7244,7 +7245,7 @@ async function openEditCustomerModal(customerId) {
 
   const { data, error } = await supabase
     .from('customers')
-    .select('naziv, company_name, contact_name, email, phone, address_street, address_city, address_post_code, country, vat_number, region, sales_person, partner_id, notes, minimax_customer_id')
+    .select('naziv, company_name, contact_name, email, phone, address_street, address_city, address_post_code, country, vat_number, region, sales_person, partner_id, notes, minimax_customer_id, farm_type')
     .eq('id', customerId)
     .single();
 
@@ -7266,6 +7267,7 @@ async function openEditCustomerModal(customerId) {
   editCustCity.value        = data.address_city || '';
   editCustCountry.value     = data.country || 'Slovenija';
   editCustRegion.value      = data.region || '';
+  editCustFarmType.value    = data.farm_type || '';
   editCustSalesPerson.value = data.sales_person || '';
   editCustPartnerId.value   = data.partner_id || '';
   editCustNotes.value       = data.notes || '';
@@ -7311,6 +7313,7 @@ editCustomerForm.addEventListener('submit', async (e) => {
         address_city: editCustCity.value.trim() || null,
         country: editCustCountry.value,
         region: editCustRegion.value.trim() || null,
+        farm_type: editCustFarmType.value || null,
         sales_person: editCustSalesPerson.value.trim() || null,
         partner_id: editCustPartnerId.value.trim() || null,
         notes: editCustNotes.value.trim() || null,
