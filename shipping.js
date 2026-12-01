@@ -457,7 +457,12 @@ function invoiceActionCellHtml(order) {
       icons.push(`<button type="button" class="wo-invoice-btn wo-invoice-btn--pending" data-action="sled-invoice-cancel" data-racun-id="${esc(r.id)}" title="Račun v pripravi — klikni za preklic" aria-label="Račun v pripravi, prekliči">⏳</button>`);
     }
   }
-  const eligible = (order.status === 'Izvedeno' || order.status === 'Izdan Račun') && !order.deleted_at && hasRemainingToInvoice(order);
+  // 'V delu' included (Matej, 2026-12-01): partial invoicing (by GERK or
+  // by percentage) already exists specifically for billing work that
+  // isn't fully done yet — gating the button on Izvedeno defeated that,
+  // forcing an invoice for a still-in-progress order to be made by hand
+  // directly in Minimax instead (nalog 138, Janez Colnar).
+  const eligible = (order.status === 'V delu' || order.status === 'Izvedeno' || order.status === 'Izdan Račun') && !order.deleted_at && hasRemainingToInvoice(order);
   if (eligible) {
     icons.push(`<button type="button" class="wo-invoice-btn" data-action="sled-invoice-request" data-id="${esc(order.id)}" title="${racuniOf(order).length ? 'Pripravi nov račun' : 'Pripravi račun'}" aria-label="Pripravi račun">🧾</button>`);
   }
