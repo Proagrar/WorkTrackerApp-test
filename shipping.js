@@ -115,6 +115,24 @@ function fmtPlainDate(isoDate) {
 }
 function earliest(dates) { return dates.length ? dates.slice().sort()[0] : null; }
 function latest(dates) { return dates.length ? dates.slice().sort().at(-1) : null; }
+// A box marked "Poslano" with today's own date hasn't necessarily left the
+// building yet (the courier picks up later in the day) — shown as "Se
+// pošlje danes" instead, so office staff don't read it as already gone;
+// from tomorrow the same box reads "Poslano" again automatically, no
+// write needed (Matej, 2026-12-01). Display text only — box.status/the
+// order's own 'Poslani' pipeline label are unchanged, so filtering by
+// status still works.
+function sentStatusText(sentAt) {
+  if (!sentAt) return 'Poslano';
+  return new Date(sentAt).toLocaleDateString('en-CA') === new Date().toLocaleDateString('en-CA') ? 'Se pošlje danes' : 'Poslano';
+}
+// Same swap for an order's own aggregated 'Poslani' status — the order
+// becomes fully "Poslani" the moment its LAST segment gets sent, so that
+// segment's own sent_at is the relevant date for the whole order.
+function orderDisplayLabel(order, label) {
+  if (label !== 'Poslani') return label;
+  return sentStatusText(latest(allSegments(order).map(s => s.sample_boxes?.sent_at).filter(Boolean)));
+}
 // Export filenames default to the shipment's own sent_at date, not the
 // export's own date (Matej, 2026-11-30) — a box exported days after it was
 // actually sent should still be named for when it shipped. Several boxes
@@ -575,7 +593,7 @@ function renderOrders() {
       <td>${sendingDate ? fmtDate(sendingDate) : '—'}</td>
       <td>${fmtPlainDate(receivedDate)}</td>
       <td><div class="sled-status-cell">
-        ${statusStepperSvg(label)}<span class="fert-badge ${cls}">${esc(label)}</span>
+        ${statusStepperSvg(label)}<span class="fert-badge ${cls}">${esc(orderDisplayLabel(o, label))}</span>
       </div></td>
       <td>${invoiceStatusCellHtml(o)}</td>
       <td class="sled-invoice-icon-col">${invoiceActionCellHtml(o)}</td>
@@ -782,7 +800,7 @@ function renderSegmentRows() {
       <td><select class="sample-field-input sled-seg-box-select" data-box-select="${esc(s.id)}" ${locked ? 'disabled' : ''}>${boxSelectHtml(s)}</select></td>
       <td>${s.sample_boxes?.sent_at ? esc(fmtDate(s.sample_boxes.sent_at)) : '—'}</td>
       <td><span class="fert-badge ${segmentBadgeClass(s)}">${esc(segmentLabel(s))}</span></td>
-      <td><div class="sled-status-cell">${statusStepperSvg(label)}<span class="fert-badge ${cls}">${esc(label)}</span></div></td>
+      <td><div class="sled-status-cell">${statusStepperSvg(label)}<span class="fert-badge ${cls}">${esc(orderDisplayLabel(o, label))}</span></div></td>
     </tr>`;
   }).join('');
   updateSegSelectAllState(rows.map(r => r.sample.id));
@@ -1070,7 +1088,7 @@ function boxSelectHtml(seg) {
 
 function segmentLabel(seg) {
   if (segmentHasResult(seg)) return 'Analiza prejeta';
-  if (segmentSent(seg)) return 'Poslano';
+  if (segmentSent(seg)) return sentStatusText(seg.sample_boxes?.sent_at);
   if (segmentBoxed(seg)) return 'V pošiljki';
   return 'Ni v pošiljki';
 }
@@ -1119,7 +1137,7 @@ function renderOrderBoxes(order) {
     if (!box) return '';
     const nHere = segs.filter(s => s.box_id === boxId).length;
     const statusBadge = box.status === 'Poslano'
-      ? `<span class="fert-badge fert-badge--sent">Poslano</span>`
+      ? `<span class="fert-badge fert-badge--sent">${sentStatusText(box.sent_at)}</span>`
       : `<span class="fert-badge fert-badge--warn">Odprta</span>`;
     const actions = [`<button type="button" class="btn btn-secondary btn-sm" data-print-box="${esc(box.id)}">Natisni</button>`];
     if (box.status === 'Odprta') actions.push(`<button type="button" class="btn btn-primary btn-sm" data-send-box="${esc(box.id)}">Zaključi in pošlji</button>`);
@@ -1350,7 +1368,7 @@ function renderBoxesList() {
   els.boxRows.innerHTML = rows.map(box => {
     const n = samplesInBox(box.id).length;
     const statusBadge = box.status === 'Poslano'
-      ? `<span class="fert-badge fert-badge--sent">Poslano</span>`
+      ? `<span class="fert-badge fert-badge--sent">${sentStatusText(box.sent_at)}</span>`
       : `<span class="fert-badge fert-badge--warn">Odprta</span>`;
     const actions = [`<button type="button" class="btn btn-secondary btn-sm" data-print-box="${esc(box.id)}">Natisni</button>`];
     if (box.status === 'Odprta') actions.push(`<button type="button" class="btn btn-primary btn-sm" data-send-box="${esc(box.id)}">Zaključi in pošlji</button>`);

@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.164';
+const APP_VERSION = 'v4.166';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -4452,6 +4452,25 @@ async function confirmReplaceExistingSegmentation(gerkCode, type) {
   );
 }
 
+// Shared by both KML import forms — a zone's segment_id (gerk_segment.label)
+// becomes the segment's sample_no, the number printed on the physical lab
+// sample bag, so it has to be unique across every GERK, not just within
+// this one. The same label already belonging to a DIFFERENT GERK almost
+// always means the wrong file was picked, or the sampling vendor reused a
+// number by mistake — surfaced as a confirm before import, same pattern as
+// confirmReplaceExistingSegmentation above (Matej, 2026-12-01). Re-importing
+// the SAME GERK's own segmentation is unaffected (check_duplicate_segment_
+// labels excludes p_gerk_id itself) — that case is already handled by the
+// replace-confirmation above.
+async function confirmNoDuplicateSegmentLabels(gerkCode, segments) {
+  const labels = segments.map(s => s.label);
+  const { data, error } = await supabase.rpc('check_duplicate_segment_labels', { p_gerk_id: gerkCode, p_labels: labels });
+  if (error) { console.warn('check_duplicate_segment_labels failed', error); return true; } // a failed check shouldn't block the import itself
+  if (!data?.length) return true;
+  const lines = data.map(r => `Segment ${r.label} je že uporabljen pri GERK-u "${r.other_gerk_id}".`).join('\n');
+  return confirm(`${lines}\n\nTo je lahko napaka (napačna datoteka ali podvojena oznaka). Nadaljujem z uvozom za GERK "${gerkCode}"?`);
+}
+
 // Top-level (one instance per work order, above the GERK list) rather
 // than per-row — importing enriches the matching GERK if it's already
 // on this order, or adds it first if not, so it can't be scoped to a
@@ -4551,6 +4570,7 @@ async function confirmKmlImport(btn) {
       const gerkCode = imp.gerkCode.trim();
       try {
         if (!(await confirmReplaceExistingSegmentation(gerkCode, type))) continue;
+        if (!(await confirmNoDuplicateSegmentLabels(gerkCode, imp.segments))) continue;
 
         let gerk = (currentDetailWorkOrder.delovni_nalogi_gerki || []).find(g => g.gerk_code === gerkCode);
         if (!gerk) {
@@ -7067,6 +7087,7 @@ async function confirmNewKmlImport(btn) {
       const gerkCode = imp.gerkCode.trim();
       try {
         if (!(await confirmReplaceExistingSegmentation(gerkCode, type))) continue;
+        if (!(await confirmNoDuplicateSegmentLabels(gerkCode, imp.segments))) continue;
 
         const { data: segmentationId, error } = await supabase.rpc('import_gerk_segmentation', {
           p_gerk_id:    gerkCode,
