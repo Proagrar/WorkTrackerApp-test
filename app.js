@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.170';
+const APP_VERSION = 'v4.171';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -37,8 +37,9 @@ let reportsChartMetric   = 'time'; // 'time' | 'ha' — second toggle above the 
 let reportsUseSampledHa  = (() => { try { return localStorage.getItem('reportsUseSampledHa') === '1'; } catch { return false; } })();
 let workOrders       = [];
 let workOrdersLoaded = false;
-let workOrderCenterPoints = {}; // work_order_id -> {lat, lng}, from get_work_orders_center_points
-let workOrderDurations    = {}; // work_order_id -> total logged minutes, from get_work_orders_durations
+let workOrderCenterPoints  = {}; // work_order_id -> {lat, lng}, from get_work_orders_center_points
+let workOrderDurations     = {}; // work_order_id -> total logged minutes, from get_work_orders_durations
+let workOrderCompletedGerks = {}; // work_order_id -> Set(gerk_code) marked completed, from get_work_orders_completed_gerks
 let customers        = [];
 let operatorsList    = [];
 
@@ -6170,7 +6171,7 @@ async function loadWorkOrders() {
       <p>Nalaganje...</p>
     </div>`;
 
-  const [{ data, error }, { data: centerPoints }, { data: durations }] = await Promise.all([
+  const [{ data, error }, { data: centerPoints }, { data: durations }, { data: completedGerks }] = await Promise.all([
     supabase
       .from('delovni_nalogi')
       .select('*, customers(naziv, company_name, minimax_customer_id, vat_number), profiles(full_name), delovni_nalogi_gerki(id, gerk_code, kolicina_ha, lokacija, tip_lab_analize, field_id, fields(name), delovni_nalogi_vzorci(id, sample_no, sampling_date, sending_date, sampling_note, sending_note, sampling_depth_cm, area_ha, comment))')
@@ -6181,6 +6182,9 @@ async function loadWorkOrders() {
     // Same batching reasoning, for the Trajanje column — see
     // get_work_orders_durations.
     supabase.rpc('get_work_orders_durations'),
+    // Same batching reasoning, for the GERKI/Št. seg. "done/total" counts
+    // — see get_work_orders_completed_gerks.
+    supabase.rpc('get_work_orders_completed_gerks'),
   ]);
 
   if (error) {
@@ -6194,6 +6198,10 @@ async function loadWorkOrders() {
   workOrderDurations = Object.fromEntries(
     (durations || []).map(d => [d.work_order_id, d.total_minutes])
   );
+  workOrderCompletedGerks = {};
+  for (const r of (completedGerks || [])) {
+    (workOrderCompletedGerks[r.work_order_id] ??= new Set()).add(r.gerk_code);
+  }
   workOrders = data ?? [];
   workOrdersLoaded = true;
   // Only re-fetch if the map overview was already opened at least once
@@ -6280,6 +6288,13 @@ function renderWorkOrders() {
   const rowData = fwo.map(wo => {
     const gerks = wo.delovni_nalogi_gerki || [];
     const point = workOrderCenterPoints[wo.id];
+    // A GERK counts as done once Start+Konec are both recorded for it
+    // (any operator, any date — get_work_orders_completed_gerks) — a
+    // segment counts as done when its own GERK is done (Matej, 2026-12-02:
+    // segments don't carry their own separate "picked up" flag).
+    const completedCodes = workOrderCompletedGerks[wo.id] || new Set();
+    const completedGerkCount = gerks.filter(g => completedCodes.has(g.gerk_code)).length;
+    const completedSegCount = gerks.reduce((s, g) => s + (completedCodes.has(g.gerk_code) ? (g.delovni_nalogi_vzorci || []).length : 0), 0);
     return {
       id:           wo.id,
       stevilka:     wo.stevilka,
@@ -6287,7 +6302,9 @@ function renderWorkOrders() {
       stranka:      wo.customers?.naziv || wo.customers?.company_name || '—',
       totalMinutes: workOrderDurations[wo.id] || 0,
       gerkCount:    gerks.length,
+      completedGerkCount,
       segCount:     gerks.reduce((s, g) => s + (g.delovni_nalogi_vzorci || []).length, 0),
+      completedSegCount,
       totalHa:      workOrderTotalHa(wo),
       izvajalec:    wo.profiles?.full_name || '—',
       status:       wo.status,
@@ -6324,8 +6341,8 @@ function renderWorkOrders() {
         <span class="wo-c-vnos">${fmtSampleDate(r.vnos)}</span>
         <span class="wo-c-stranka">${escHtml(r.stranka)}</span>
         <span class="wo-c-duration">${r.totalMinutes > 0 ? fmtHM(r.totalMinutes) : '—'}</span>
-        <span class="wo-c-gerki">${r.gerkCount || '—'}</span>
-        <span class="wo-c-segmenti">${r.segCount || '—'}</span>
+        <span class="wo-c-gerki" title="${r.completedGerkCount} od ${r.gerkCount} GERK-ov oddelanih (Start + Konec)">${r.gerkCount ? `${r.completedGerkCount}/${r.gerkCount}` : '—'}</span>
+        <span class="wo-c-segmenti" title="${r.completedSegCount} od ${r.segCount} segmentov na oddelanih GERK-ih">${r.segCount ? `${r.completedSegCount}/${r.segCount}` : '—'}</span>
         <span class="lc-ha">${haStr}</span>
         <span class="wo-c-izvajalec">${escHtml(r.izvajalec)}</span>
         <span class="wo-status-badge wo-status--${slugStatus(r.status)}">${escHtml(r.status)}</span>
