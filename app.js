@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.184';
+const APP_VERSION = 'v4.185';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -357,6 +357,7 @@ const woCustomerGerksList = document.getElementById('woCustomerGerksList');
 const woNewImportZonesWrap      = document.getElementById('woNewImportZonesWrap');
 const woNewKmlInput             = document.getElementById('woNewKmlInput');
 const woNewImportZonesPickBtn   = document.getElementById('woNewImportZonesPickBtn');
+const woNewOneSoilImportBtn     = document.getElementById('woNewOneSoilImportBtn');
 const woNewImportZonesForm      = document.getElementById('woNewImportZonesForm');
 const woNewImportZonesFiles     = document.getElementById('woNewImportZonesFiles');
 const woNewImportZonesGerkList  = document.getElementById('woNewImportZonesGerkList');
@@ -7120,7 +7121,7 @@ function updateNewImportZonesGlobinaVisibility() {
 function renderNewKmlImportFiles() {
   woNewImportZonesFiles.innerHTML = pendingNewKmlImports.map((imp, i) => `
     <div class="wlg-import-zones-file-row">
-      <span class="wlg-import-zones-filename">${escHtml(imp.file.name)} (${imp.segments.length} ${imp.segments.length === 1 ? 'cona' : 'cone'})</span>
+      <span class="wlg-import-zones-filename">${imp.file ? escHtml(imp.file.name) : `OneSoil${imp.productivity?.length ? ' (+ VRA)' : ''}`} (${imp.segments.length} ${imp.segments.length === 1 ? 'cona' : 'cone'})</span>
       <input type="text" class="sample-field-input wlg-import-zones-file-gerk" data-index="${i}" placeholder="GERK" list="woNewImportZonesGerkList" autocomplete="off" value="${escHtml(imp.gerkCode)}">
       ${pendingNewKmlImports.length > 1 ? `<button type="button" class="btn btn-icon wlg-import-zones-file-remove" data-index="${i}" aria-label="Odstrani datoteko" title="Odstrani datoteko">✕</button>` : ''}
     </div>`).join('');
@@ -7174,6 +7175,42 @@ function cancelNewKmlImport() {
   woNewImportZonesForm.hidden = true;
 }
 
+// Same as onOneSoilImportClick (detail view), for the create-new-work-order
+// wizard's own duplicate form/state (pendingNewKmlImports). No field_id
+// available here (the `fields` array has no id, just code/name/area), so
+// this always does a fresh OneSoil lookup — no cache benefit, still works.
+async function onNewOneSoilImportClick() {
+  const gerkCode = (prompt('Koda GERK-a za uvoz iz OneSoila:') || '').trim();
+  if (!gerkCode) return;
+
+  woNewImportZonesError.hidden = true;
+  woNewOneSoilImportBtn.disabled = true;
+  woNewOneSoilImportBtn.textContent = 'Iščem v OneSoilu…';
+  try {
+    const { data, error } = await supabase.functions.invoke('onesoil-fetch-segmentation', {
+      body: { gerk_code: gerkCode, field_id: null },
+    });
+    if (error) throw error;
+    if (data?.error) throw new Error(data.error);
+    if (!data?.segments?.length) throw new Error('OneSoil ni vrnil con.');
+
+    pendingNewKmlImports = [{ file: null, segments: data.segments, gerkCode, productivity: data.productivity || [] }];
+    woNewImportZonesGerkList.innerHTML = getFormGerks(woGerksListEl)
+      .map(g => `<option value="${escHtml(g.code)}">`).join('');
+    renderNewKmlImportFiles();
+    woNewImportZonesType.value = 'vzorčenje';
+    woNewImportZonesGlobina.value = '';
+    updateNewImportZonesGlobinaVisibility();
+    woNewImportZonesDate.value = todayISO();
+    woNewImportZonesForm.hidden = false;
+  } catch (e) {
+    showNewKmlImportError(`OneSoil: ${e.message || e}`);
+  } finally {
+    woNewOneSoilImportBtn.disabled = false;
+    woNewOneSoilImportBtn.textContent = 'Uvozi iz OneSoil';
+  }
+}
+
 async function confirmNewKmlImport(btn) {
   if (!pendingNewKmlImports.length) return;
 
@@ -7203,6 +7240,13 @@ async function confirmNewKmlImport(btn) {
         });
         if (error) throw error;
 
+        if (imp.productivity?.length) {
+          const { data: prodData, error: prodError } = await supabase.functions.invoke('onesoil-save-productivity', {
+            body: { segmentation_id: segmentationId, productivity: imp.productivity },
+          });
+          if (prodError || prodData?.error) console.warn('OneSoil productivity save failed for', gerkCode, prodError || prodData?.error);
+        }
+
         // Same Ha priority as the detail-view import — KML geometry first,
         // fields registry only as a fallback when the import has no area.
         const { data: segRows } = await supabase.from('gerk_segment').select('label, area_ha').eq('segmentation_id', segmentationId);
@@ -7229,6 +7273,7 @@ async function confirmNewKmlImport(btn) {
 
 woNewImportZonesPickBtn.addEventListener('click', () => woNewKmlInput.click());
 woNewKmlInput.addEventListener('change', () => onNewKmlFileSelected(woNewKmlInput));
+woNewOneSoilImportBtn.addEventListener('click', onNewOneSoilImportClick);
 woNewImportZonesType.addEventListener('change', updateNewImportZonesGlobinaVisibility);
 woNewImportZonesCancelBtn.addEventListener('click', cancelNewKmlImport);
 woNewImportZonesConfirmBtn.addEventListener('click', () => confirmNewKmlImport(woNewImportZonesConfirmBtn));
@@ -7706,6 +7751,11 @@ async function openWorkOrderModal() {
   woNewImportZonesForm.hidden = true;
   woNewImportZonesError.hidden = true;
   woNewImportZonesFiles.innerHTML = '';
+  // Unlike the rest of this KML-import block (open to every operator),
+  // the OneSoil-direct import calls an external paid API with a stored
+  // token — kept admin-only, same restriction as its detail-view twin
+  // (woImportZonesWrap.hidden = !isAdmin).
+  woNewOneSoilImportBtn.hidden = !isAdminView();
 
   if (!customers.length) await loadCustomers();
   if (!operatorsList.length) await loadOperatorsList();
