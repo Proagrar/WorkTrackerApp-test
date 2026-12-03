@@ -880,7 +880,7 @@ function renderCurrent() {
   const mapsHtml = MAP_KINDS.map(m => `
     <figure class="predict-map">
       <figcaption>${esc(m.label)}${m.unit ? `<small>${esc(m.unit)}</small>` : ''}</figcaption>
-      ${renderMapSvg(geoSegments, project, viewSize, m.key)}
+      <div class="predict-map-frame">${renderMapSvg(geoSegments, project, viewSize, m.key)}</div>
       ${renderLegend(m.key, segments)}
     </figure>`).join('');
 
