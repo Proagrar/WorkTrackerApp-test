@@ -687,6 +687,18 @@ function vraColor(vra) {
 }
 
 // ── Maps (plain inline SVG from gerk_segment.polygon_points) ─
+// Project into a fixed virtual canvas (VIEW_UNITS), not raw lon/lat degrees.
+// Root cause of "maps render blank" (found 2026-12-03 via an isolated repro):
+// a GERK's lon/lat span is ~0.01-0.04 degrees, so using that directly as the
+// SVG's own coordinate space made 1 user unit ≈ 5000 real pixels. Path
+// strokes had `vector-effect:non-scaling-stroke` to survive that, but
+// <text>'s font-size doesn't have an equivalent — a "15px" label became an
+// ~75,000px glyph that blotted out the whole map (confirmed: removing the
+// <text> elements alone made every map render correctly). Projecting into a
+// fixed ~300-unit space instead keeps 1 user unit close to 1 real pixel, so
+// plain CSS px sizes on text/strokes behave sanely regardless of the GERK's
+// actual size.
+const VIEW_UNITS = 300;
 function buildProjector(segments) {
   let latSum = 0, latCount = 0;
   for (const s of segments) for (const ring of outerRings(s.geojson)) for (const [, lat] of ring) { latSum += lat; latCount++; }
@@ -699,11 +711,13 @@ function buildProjector(segments) {
     if (y < minY) minY = y; if (y > maxY) maxY = y;
   }
   const w = maxX - minX || 1, h = maxY - minY || 1;
-  const size = Math.max(w, h), pad = size * 0.08;
-  const viewSize = size + pad * 2;
+  const size = Math.max(w, h) || 1;
+  const k = VIEW_UNITS / size;
+  const pad = VIEW_UNITS * 0.08;
+  const viewSize = VIEW_UNITS + pad * 2;
   const project = ([lon, lat]) => [
-    (lon * cos - minX) + (size - w) / 2 + pad,
-    (maxY - lat) + (size - h) / 2 + pad,
+    (lon * cos - minX) * k + (VIEW_UNITS - w * k) / 2 + pad,
+    (maxY - lat) * k + (VIEW_UNITS - h * k) / 2 + pad,
   ];
   return { project, viewSize };
 }
