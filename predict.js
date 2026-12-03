@@ -8,21 +8,20 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 // window.predictOnShow() the first time this sub-view is opened (and every
 // time after, via the subnav click) — see project_predict_model_plan memory.
 //
-// Phase 3: read-only (GERK picker, 6 maps, values table) — done.
-// Phase 4 (this file): editable matrix (source % per predicted row),
-// confirm/unconfirm, typed P2O5/K2O + its own confirm, CSV export, reset.
+// Visual language matches the reference "Edit E · matrix check" tool
+// (docs/Soil Sampling Coverage 2026 (Copy).html's own .ue-* CSS, read
+// 2026-12-04 against a real screenshot of GERK 1024203/Pibernik M) — own
+// fonts/palette scoped under .predict-view in style.css, a single always
+// -visible matrix table (not a popup), role-coloured map borders via <g>
+// wrappers, gradient/swatch legends under each map.
 //
-// Known simplifications vs. the spec (see also Phase 3's own notes, still
-// true): no real border-length weighting (§3.5 f3 = 0); no cross-GERK
-// sourcing (nearby fields have no lab values in the RPC yet, so S3/
-// near_farmer can't produce a value); group/member balancing untested
-// against live data (no GERK here currently has an unconfirmed group).
-// New in Phase 4, also deferred: Shift+click map re-scoring (§3.5's map
-// interaction) — sources are added/removed via a dropdown in the matrix
-// panel instead, same net effect, simpler/more reliable to build and use
-// than precise click-hit-testing on a small inline SVG. Member/group
-// weight editing (§3.3's group_weights, default = area) is not exposed —
-// always area-weighted.
+// Known simplifications vs. the spec (still true from Phases 3-4): no real
+// border-length weighting (§3.5 f3 = 0); no cross-GERK sourcing (nearby
+// fields have no lab values in the RPC yet); group member "weight" editing
+// (§3.3 group_weights) is not exposed — members always show their
+// area-based balancing share as read-only "bal X%"; Shift+click map
+// re-scoring isn't built — every source column always has an editable
+// input on the picked row instead (same net effect, simpler to use).
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -35,8 +34,9 @@ const ELEMENTS = [
 ];
 const TYPED_ELEMENTS = ['p2o5', 'k2o']; // §2.4 — the only two elements with their own typed value/confirm
 const MAP_KINDS = [
-  { key: 'vra', label: 'VRA (produktivnost)' }, { key: 'p2o5', label: 'P2O5' }, { key: 'k2o', label: 'K2O' },
-  { key: 'ka', label: 'KA' }, { key: 'ph', label: 'pH' }, { key: 'humus', label: 'Humus' },
+  { key: 'vra', label: 'VRA', unit: '0–100' }, { key: 'p2o5', label: 'P2O5', unit: 'mg/kg' },
+  { key: 'k2o', label: 'K2O', unit: 'mg/kg' }, { key: 'ka', label: 'KA', unit: '' },
+  { key: 'ph', label: 'pH', unit: '' }, { key: 'humus', label: 'Humus', unit: '%' },
 ];
 
 // §2.2 model_v2_2026.json
@@ -65,6 +65,7 @@ const RANGES = {
   ph: { light: [5.4, 7.2], medium: [6.2, 7.2], heavy: [6.6, 7.2] },
   humus: { light: [1.5, 4.0], medium: [2.0, 4.0], heavy: [2.5, 4.0] },
 };
+const TIER_NAME = { light: 'light', medium: 'medium', heavy: 'heavy' };
 
 const els = { root: document.getElementById('fertViewPredict') };
 let gerkList = null;
@@ -80,29 +81,25 @@ function rowLabel(rowId) { return rowId.startsWith('G:') ? rowId.slice(2) : rowI
 function ensureShell() {
   if (els.root.dataset.ready) return;
   els.root.dataset.ready = '1';
+  els.root.classList.add('predict-view');
   els.root.innerHTML = `
-    <div class="fert-toolbar predict-toolbar">
-      <label class="fert-field predict-picker">
-        <span class="field-label">GERK</span>
-        <div class="gerk-wrap">
-          <input type="search" id="predictGerkInput" class="field-input fert-input" placeholder="GERK, kmet ali segment" autocomplete="off">
-          <ul class="gerk-suggestions" id="predictGerkSuggestions" hidden></ul>
-        </div>
-      </label>
-      <div class="predict-summary" id="predictSummary"></div>
-      <div class="fert-spacer"></div>
-      <div class="fert-seg" id="predictSizeToggle">
-        <button type="button" class="fert-seg-btn fert-seg-btn--on" data-size="normal">6 širok</button>
-        <button type="button" class="fert-seg-btn" data-size="big">3 širok</button>
+    <div class="predict-bar">
+      <div class="predict-q">
+        <input type="search" id="predictGerkInput" placeholder="Kmet, GERK ali segment" autocomplete="off">
+        <ul class="gerk-suggestions" id="predictGerkSuggestions" hidden></ul>
       </div>
-      <button type="button" class="btn btn-secondary btn-sm" id="predictExportBtn" hidden>Izvoz CSV</button>
-      <button type="button" class="btn btn-secondary btn-sm fert-danger-text" id="predictResetBtn" hidden>Ponastavi GERK</button>
+      <div class="predict-spacer"></div>
+      <div class="predict-seg" id="predictSizeToggle">
+        <button type="button" aria-pressed="true" data-size="normal">6 širok</button>
+        <button type="button" aria-pressed="false" data-size="big">3 širok</button>
+      </div>
+      <button type="button" class="predict-btn" id="predictExportBtn" hidden>Izvoz CSV</button>
+      <button type="button" class="predict-btn predict-btn--warn" id="predictResetBtn" hidden>Ponastavi GERK</button>
     </div>
-    <div id="predictBody"><p class="fert-empty">Izberi GERK zgoraj.</p></div>`;
+    <div id="predictBody"><p class="predict-hint">Izberi GERK zgoraj.</p></div>`;
 
   els.input = els.root.querySelector('#predictGerkInput');
   els.suggestions = els.root.querySelector('#predictGerkSuggestions');
-  els.summary = els.root.querySelector('#predictSummary');
   els.body = els.root.querySelector('#predictBody');
   els.sizeToggle = els.root.querySelector('#predictSizeToggle');
   els.exportBtn = els.root.querySelector('#predictExportBtn');
@@ -110,9 +107,9 @@ function ensureShell() {
 
   attachPicker();
   els.sizeToggle.addEventListener('click', e => {
-    const btn = e.target.closest('.fert-seg-btn');
+    const btn = e.target.closest('button');
     if (!btn) return;
-    for (const b of els.sizeToggle.querySelectorAll('.fert-seg-btn')) b.classList.toggle('fert-seg-btn--on', b === btn);
+    for (const b of els.sizeToggle.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === btn));
     bigMaps = btn.dataset.size === 'big';
     if (current) renderCurrent();
   });
@@ -165,17 +162,16 @@ async function showSuggestions(q) {
 }
 
 async function selectGerk(code) {
-  els.summary.textContent = '';
   els.exportBtn.hidden = true;
   els.resetBtn.hidden = true;
-  els.body.innerHTML = `<p class="fert-empty">Nalagam…</p>`;
+  els.body.innerHTML = `<p class="predict-hint">Nalagam…</p>`;
   const { data, error } = await supabase.rpc('get_predict_gerk_data', { p_gerk_code: code });
-  if (error) { els.body.innerHTML = `<p class="fert-error">${esc(error.message)}</p>`; return; }
+  if (error) { els.body.innerHTML = `<p class="predict-hint">${esc(error.message)}</p>`; return; }
   try {
     current = buildModel(code, data);
   } catch (e) {
     console.error('buildModel', e);
-    els.body.innerHTML = `<p class="fert-error">Napaka pri izračunu: ${esc(e.message)}</p>`;
+    els.body.innerHTML = `<p class="predict-hint">Napaka pri izračunu: ${esc(e.message)}</p>`;
     return;
   }
   els.exportBtn.hidden = false;
@@ -359,26 +355,26 @@ function buildModel(code, data) {
     const memberSegs = g.members.map(m => byLabel.get(m)).filter(Boolean);
     const areas = memberSegs.map(m => Number(m.area_ha) || 0);
     const centroid = weightedCentroid(memberSegs.map(m => pointOf(m.centroid)).filter(Boolean), areas);
-    ownSources.push({ id: `G:${g.group_id}`, label: `Zdr. ${g.group_id}`, centroid, prod_mean: numOrNull(g.prod_mean), prod_std: numOrNull(g.prod_std), value: g.lab });
+    ownSources.push({ id: `G:${g.group_id}`, label: rowLabel(`G:${g.group_id}`), centroid, prod_mean: numOrNull(g.prod_mean), prod_std: numOrNull(g.prod_std), value: g.lab });
   }
 
   // Groups with no lab value yet need their own prediction first (treated
   // like a predicted segment), before their members can be balanced.
   const groupValues = new Map(); // group_id -> { p2o5: v, ... }
-  const predictedRows = []; // { rowId, target, isGroup, group }
+  const predictedRows = []; // { rowId, target, isGroup }
 
   for (const g of groupsNoLab) {
     const memberSegs = g.members.map(m => byLabel.get(m)).filter(Boolean);
     const areas = memberSegs.map(m => Number(m.area_ha) || 0);
     const centroid = weightedCentroid(memberSegs.map(m => pointOf(m.centroid)).filter(Boolean), areas);
     const target = { centroid, prod_mean: numOrNull(g.prod_mean) };
-    predictedRows.push({ rowId: `G:${g.group_id}`, target, isGroup: true, group: g });
+    predictedRows.push({ rowId: `G:${g.group_id}`, target, isGroup: true });
   }
   for (const s of segments) {
     if (s.role === 'predicted') predictedRows.push({ rowId: s.label, target: { centroid: pointOf(s.centroid), prod_mean: numOrNull(s.prod_mean) }, isGroup: false });
   }
 
-  const rowValues = new Map(); // rowId -> { situation, values: {el: raw|null}, shares: current effective shares }
+  const rowValues = new Map(); // rowId -> { situation, values, shares, edited, confirmed, target, isGroup }
   for (const row of predictedRows) {
     const situation = situationFor(row.target, ownSources);
     const saved = rowState.get(row.rowId);
@@ -427,6 +423,8 @@ function buildModel(code, data) {
         const dv = (prodMean != null && pbar != null) ? (prodMean - pbar) : 0;
         memberBase[el.key] = Lv * Math.exp(slope * dv);
       }
+      entry.rowId = s.label;
+      entry.confirmed = !!rowState.get(s.label)?.confirmed;
       entry.baseValues = memberBase;
       for (const el of ELEMENTS) entry.values[el.key] = finalizeValue(code, s.label, el.key, memberBase[el.key], typedState);
     }
@@ -437,7 +435,7 @@ function buildModel(code, data) {
   // still need a matrix row (§3.1) — keep them as synthetic entries.
   for (const g of groupsNoLab) {
     const rv = rowValues.get(`G:${g.group_id}`);
-    const entry = { label: `Zdr. ${g.group_id}`, area_ha: g.members.reduce((a, m) => a + (Number(byLabel.get(m)?.area_ha) || 0), 0), geojson: null, centroid: null, prod_mean: rv.target.prod_mean, role: 'group', rowId: `G:${g.group_id}`, situation: rv.situation, edited: rv.edited, confirmed: rv.confirmed, baseValues: rv.values, values: {} };
+    const entry = { label: rowLabel(`G:${g.group_id}`), group_id: g.group_id, area_ha: g.members.reduce((a, m) => a + (Number(byLabel.get(m)?.area_ha) || 0), 0), geojson: null, centroid: null, prod_mean: rv.target.prod_mean, role: 'group', rowId: `G:${g.group_id}`, situation: rv.situation, edited: rv.edited, confirmed: rv.confirmed, baseValues: rv.values, values: {} };
     for (const el of ELEMENTS) entry.values[el.key] = finalizeValue(code, entry.rowId, el.key, rv.values[el.key], typedState);
     out.push(entry);
   }
@@ -455,6 +453,30 @@ function refreshSegmentDisplay(segment) {
   for (const el of ELEMENTS) seg.values[el.key] = finalizeValue(current.gerk_code, seedId, el.key, seg.baseValues[el.key], current.typedState);
 }
 
+// After a matrix edit or a confirm toggle, re-derive one row's values/flags
+// from the now-saved state. Works uniformly for mix rows (predicted/group
+// -without-lab, which have an entry in rowValues) and member rows (which
+// only ever have a confirmed flag to refresh, no formula).
+function refreshRow(rowId) {
+  const rv = current.rowValues.get(rowId);
+  const saved = current.rowState.get(rowId);
+  const entry = current.segments.find(s => s.rowId === rowId);
+  if (rv) {
+    const savedShares = saved?.sources?.length ? saved.sources.map(x => ({ id: x.source_id, pct: x.share })) : null;
+    rv.shares = savedShares || defaultShares(rv.target, current.ownSources);
+    rv.edited = !!savedShares;
+    rv.confirmed = !!saved?.confirmed;
+    for (const el of ELEMENTS) rv.values[el.key] = rv.situation === 'S3' && !savedShares ? null : baseValue(el.key, rv.target, current.ownSources, rv.situation, savedShares);
+    if (entry) {
+      entry.edited = rv.edited; entry.confirmed = rv.confirmed;
+      const seedId = entry.role === 'group' ? rowId : entry.label;
+      for (const el of ELEMENTS) entry.values[el.key] = finalizeValue(current.gerk_code, seedId, el.key, rv.values[el.key], current.typedState);
+    }
+  } else if (entry) {
+    entry.confirmed = !!saved?.confirmed;
+  }
+}
+
 // §3.6 "shown" — confirmed/typed P2O5-K2O override the base+jitter value.
 function finalizeValue(gerk, segLabel, element, raw, typedState) {
   if (TYPED_ELEMENTS.includes(element)) {
@@ -469,7 +491,7 @@ function finalizeValue(gerk, segLabel, element, raw, typedState) {
 
 function numOrNull(v) { return v == null ? null : Number(v); }
 
-// ── Persistence (Phase 4) ────────────────────────────────────
+// ── Persistence ──────────────────────────────────────────────
 async function currentUserId() {
   const { data } = await supabase.auth.getUser();
   return data?.user?.id ?? null;
@@ -489,8 +511,8 @@ async function saveRowFormula(rowId, shares) {
 }
 
 async function setRowConfirmed(rowId, confirmed) {
-  if (confirmed) {
-    const rv = current.rowValues.get(rowId);
+  const rv = current.rowValues.get(rowId);
+  if (confirmed && rv) {
     if (!rv.shares.length) { alert('Vrstica nima vira — dodaj vsaj enega pred potrditvijo.'); return false; }
     const ok = await saveRowFormula(rowId, rv.shares);
     if (!ok) return false;
@@ -559,18 +581,26 @@ async function onResetClick() {
 // ── Body interaction (event delegation — body is replaced via innerHTML) ─
 function onBodyClick(e) {
   if (!current) return;
-  const pickBtn = e.target.closest('[data-action="predict-pick-row"]');
-  if (pickBtn) { current.pickedRow = pickBtn.dataset.row; renderCurrent(); return; }
-  const closeBtn = e.target.closest('[data-action="predict-close-row"]');
-  if (closeBtn) { current.pickedRow = null; renderCurrent(); return; }
-  const rmBtn = e.target.closest('[data-action="predict-remove-source"]');
-  if (rmBtn) { onRemoveSource(rmBtn.dataset.source); return; }
+  if (e.target.closest('input, select, label')) return; // let inputs/checkboxes handle their own events
+  const pickRow = e.target.closest('[data-action="predict-pick-row"]');
+  if (pickRow) {
+    const rowId = pickRow.dataset.row;
+    current.pickedRow = current.pickedRow === rowId ? null : rowId;
+    renderCurrent();
+  }
 }
 function onBodyChange(e) {
   if (!current) return;
-  if (e.target.matches('[data-action="predict-pct-input"]')) { onPctChange(e.target.dataset.source, e.target.value); return; }
-  if (e.target.matches('[data-action="predict-add-source"]')) { if (e.target.value) onAddSource(e.target.value); return; }
-  if (e.target.matches('[data-action="predict-row-confirm"]')) { setRowConfirmed(current.pickedRow, e.target.checked).then(() => { recomputeRowsAfterEdit(); renderCurrent(); }); return; }
+  if (e.target.matches('[data-action="predict-pct-input"]')) {
+    const { row, source } = e.target.dataset;
+    onPctChange(row, source, e.target.value);
+    return;
+  }
+  if (e.target.matches('[data-action="predict-row-confirm"]')) {
+    const rowId = e.target.dataset.row;
+    setRowConfirmed(rowId, e.target.checked).then(() => { refreshRow(rowId); renderCurrent(); });
+    return;
+  }
   if (e.target.matches('[data-action="predict-typed-input"]')) {
     const { segment, element } = e.target.dataset;
     const v = e.target.value === '' ? null : Number(e.target.value);
@@ -587,48 +617,15 @@ function onBodyChange(e) {
   }
 }
 
-function currentShares() {
-  const rv = current.rowValues.get(current.pickedRow);
+function sharesOf(rowId) {
+  const rv = current.rowValues.get(rowId);
   return rv ? rv.shares : [];
 }
-function onRemoveSource(sourceId) {
-  const shares = currentShares().filter(s => s.id !== sourceId);
-  saveRowFormula(current.pickedRow, shares).then(() => { recomputeRowsAfterEdit(); renderCurrent(); });
-}
-function onAddSource(sourceId) {
-  const shares = currentShares();
-  if (shares.some(s => s.id === sourceId)) return;
-  const next = [...shares, { id: sourceId, pct: shares.length ? Math.max(1, Math.round(100 / (shares.length + 1))) : 100 }];
-  saveRowFormula(current.pickedRow, next).then(() => { recomputeRowsAfterEdit(); renderCurrent(); });
-}
-function onPctChange(sourceId, value) {
-  const pct = Math.max(0, Number(value) || 0);
-  const shares = currentShares().map(s => s.id === sourceId ? { ...s, pct } : s);
-  saveRowFormula(current.pickedRow, shares).then(() => { recomputeRowsAfterEdit(); renderCurrent(); });
-}
-
-// After any save, the affected row's (and any row that chains off it —
-// not implemented, see file header) values need recomputing from the now
-// -saved shares. Simplest correct approach: rebuild from the last RPC
-// payload is not kept around, so instead recompute in place using the
-// already-built ownSources/rowState.
-function recomputeRowsAfterEdit() {
-  const rowId = current.pickedRow;
-  if (!rowId) return;
-  const rv = current.rowValues.get(rowId);
-  if (!rv) return;
-  const saved = current.rowState.get(rowId);
-  const savedShares = saved?.sources?.length ? saved.sources.map(x => ({ id: x.source_id, share: x.share })).map(x => ({ id: x.id, pct: x.share })) : null;
-  rv.shares = savedShares || defaultShares(rv.target, current.ownSources);
-  rv.edited = !!savedShares;
-  rv.confirmed = !!saved?.confirmed;
-  for (const el of ELEMENTS) rv.values[el.key] = rv.situation === 'S3' && !savedShares ? null : baseValue(el.key, rv.target, current.ownSources, rv.situation, savedShares);
-  // Push back into the rendered segment entry.
-  const entry = current.segments.find(s => s.rowId === rowId);
-  if (entry) {
-    entry.edited = rv.edited; entry.confirmed = rv.confirmed;
-    for (const el of ELEMENTS) entry.values[el.key] = finalizeValue(current.gerk_code, entry.label === `Zdr. ${rowId.slice(2)}` ? rowId : entry.label, el.key, rv.values[el.key], current.typedState);
-  }
+function onPctChange(rowId, sourceId, value) {
+  const pct = value === '' ? 0 : Math.max(0, Number(value) || 0);
+  const shares = sharesOf(rowId).filter(s => s.id !== sourceId);
+  if (pct > 0) shares.push({ id: sourceId, pct });
+  saveRowFormula(rowId, shares).then(() => { refreshRow(rowId); renderCurrent(); });
 }
 
 // ── Colours (§4) ─────────────────────────────────────────────
@@ -675,13 +672,12 @@ function vraColor(vra) {
 
 // ── Maps (plain inline SVG from gerk_segment.polygon_points) ─
 function buildProjector(segments) {
-  const withGeo = segments.filter(s => s.geojson);
   let latSum = 0, latCount = 0;
-  for (const s of withGeo) for (const ring of outerRings(s.geojson)) for (const [, lat] of ring) { latSum += lat; latCount++; }
+  for (const s of segments) for (const ring of outerRings(s.geojson)) for (const [, lat] of ring) { latSum += lat; latCount++; }
   const latMid = latCount ? latSum / latCount : 0;
   const cos = Math.cos(latMid * Math.PI / 180) || 1;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const s of withGeo) for (const ring of outerRings(s.geojson)) for (const [lon, lat] of ring) {
+  for (const s of segments) for (const ring of outerRings(s.geojson)) for (const [lon, lat] of ring) {
     const x = lon * cos, y = lat;
     if (x < minX) minX = x; if (x > maxX) maxX = x;
     if (y < minY) minY = y; if (y > maxY) maxY = y;
@@ -700,127 +696,191 @@ function polygonPath(geojson, project) {
 }
 
 function renderMapSvg(segments, project, viewSize, kind) {
-  const geoSegments = segments.filter(s => s.geojson);
-  const allKa = geoSegments.map(s => s.values.ka?.shown).filter(v => v != null);
+  const allKa = segments.map(s => s.values.ka?.shown).filter(v => v != null);
   const parts = [];
-  for (const seg of geoSegments) {
+  for (const seg of segments) {
     const path = polygonPath(seg.geojson, project);
-    let fill = '#FFFFFF', dashed = true, textColor = '#2C2C2A';
-    let outline = null;
-    if (current.pickedRow && seg.rowId === current.pickedRow) outline = '#111';
-    else if (current.pickedRow && currentShares().some(s => s.id === seg.label)) outline = '#fff';
+    let fill = '#FFFFFF', nodata = true;
     if (kind === 'vra') {
-      const c = vraColor(seg.prod_mean); fill = c.fill; dashed = !!c.dashed;
+      const c = vraColor(seg.prod_mean); fill = c.fill; nodata = !!c.dashed;
     } else {
       const v = seg.values[kind];
       // §4.3: maps colour lab values always; calculated values only once
       // confirmed.
       if (v && (v.isLab || seg.confirmed)) {
         const c = kind === 'ka' ? kaColor(v.shown, allKa) : colorForElement(kind, v.shown, seg.values.ka?.shown);
-        fill = c.fill; textColor = c.text; dashed = !!c.dashed;
+        fill = c.fill; nodata = !!c.dashed;
       }
     }
-    const strokeAttr = outline ? ` stroke="${outline}" stroke-width="3"` : '';
-    parts.push(`<path class="predict-seg-poly${dashed ? ' predict-seg-poly--nodata' : ''}" d="${path}" fill="${fill}"${strokeAttr} />`);
+    const gClasses = [];
+    if (current.pickedRow) {
+      const isTarget = seg.rowId === current.pickedRow;
+      const isSource = sharesOf(current.pickedRow).some(s => s.id === seg.label || (seg.group_id && s.id === `G:${seg.group_id}`));
+      if (isTarget) gClasses.push('predict-hl');
+      else if (isSource) gClasses.push('predict-src');
+      else gClasses.push('predict-fade');
+    }
+    if (seg.role === 'predicted' || seg.role === 'member') gClasses.push('predict-calc');
+    parts.push(`<g class="${gClasses.join(' ')}">`);
+    parts.push(`<path class="predict-poly${nodata ? ' predict-nodata' : ''}" d="${path}" fill="${fill}" />`);
     const centroidPt = pointOf(seg.centroid);
     if (centroidPt) {
       const [cx, cy] = project(centroidPt);
       const vraPct = kind === 'vra' && seg.prod_mean != null ? Math.round(seg.prod_mean * 100) : null;
-      parts.push(`<text class="predict-seg-label" x="${cx.toFixed(1)}" y="${(cy - (vraPct != null ? 4 : 0)).toFixed(1)}" fill="${textColor}">${esc(seg.label)}</text>`);
-      if (vraPct != null) parts.push(`<text class="predict-seg-label" x="${cx.toFixed(1)}" y="${(cy + 7).toFixed(1)}" fill="${textColor}">${vraPct}</text>`);
+      parts.push(`<text x="${cx.toFixed(1)}" y="${(cy - (vraPct != null ? 4 : 0)).toFixed(1)}">${esc(seg.label)}</text>`);
+      if (vraPct != null) parts.push(`<text x="${cx.toFixed(1)}" y="${(cy + 7).toFixed(1)}">${vraPct}</text>`);
     }
+    parts.push(`</g>`);
   }
   return `<svg viewBox="0 0 ${viewSize.toFixed(2)} ${viewSize.toFixed(2)}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;
 }
 
-// ── Matrix panel (picked row) ────────────────────────────────
-function renderMatrixPanel() {
-  const rowId = current.pickedRow;
-  if (!rowId) return '';
-  const rv = current.rowValues.get(rowId);
-  if (!rv) return '';
-  const locked = rv.confirmed;
-  const chosen = rv.shares;
-  const availableIds = new Set(chosen.map(s => s.id));
-  const available = current.ownSources.filter(s => !availableIds.has(s.id));
-  const rows = chosen.map(s => {
-    const src = current.ownSources.find(x => x.id === s.id);
-    return `<tr>
-      <td>${esc(src?.label ?? s.id)}</td>
-      <td><input type="number" class="field-input fert-input--sm fert-input--num" min="0" max="100" value="${Math.round(s.pct)}" data-action="predict-pct-input" data-source="${esc(s.id)}" ${locked ? 'disabled' : ''}></td>
-      <td>${locked ? '' : `<button type="button" class="btn btn-icon" data-action="predict-remove-source" data-source="${esc(s.id)}">✕</button>`}</td>
-    </tr>`;
-  }).join('');
-  return `
-    <div class="predict-matrix">
-      <div class="predict-matrix-head">
-        <strong>Vrstica: ${esc(rowLabel(rowId))}</strong>
-        <span class="fert-muted">${rv.situation}${rv.edited ? ' · urejeno' : ' · model'}</span>
-        <label class="fert-inline"><input type="checkbox" data-action="predict-row-confirm" ${rv.confirmed ? 'checked' : ''}> Potrjeno</label>
-        <button type="button" class="btn btn-secondary btn-sm" data-action="predict-close-row">Zapri</button>
-      </div>
-      <table class="predict-matrix-table">
-        <thead><tr><th>Vir</th><th>%</th><th></th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="3" class="fert-empty">Ni virov.</td></tr>'}</tbody>
-      </table>
-      ${!locked && available.length ? `
-        <select class="field-input fert-input--sm" data-action="predict-add-source">
-          <option value="">+ Dodaj vir…</option>
-          ${available.map(s => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join('')}
-        </select>` : ''}
-      <p class="fert-hint">Vsota % se ob shranjevanju samodejno preračuna na 100. Potrjena vrstica je zaklenjena za urejanje.</p>
-    </div>`;
+function renderLegend(kind, segments) {
+  if (kind === 'vra') {
+    const stops = VRA_STOPS.map((c, i) => `${c} ${(i / 13 * 100).toFixed(1)}%`).join(',');
+    return `<div class="predict-lg"><i class="predict-ramp" style="background:linear-gradient(to right,${stops})"></i><div class="predict-ln"><span>0</span><span>100</span></div></div>`;
+  }
+  if (kind === 'ka') {
+    const stops = KA_STEPS.map((c, i) => `${c} ${(i / (KA_STEPS.length - 1) * 100).toFixed(1)}%`).join(',');
+    return `<div class="predict-lg"><i class="predict-ramp" style="background:linear-gradient(to right,${stops})"></i><div class="predict-ln"><span>nizko</span><span>rang, brez razpona</span><span>visoko</span></div></div>`;
+  }
+  const range = RANGES[kind];
+  if (!range) return '';
+  const kas = segments.map(s => s.values.ka?.shown).filter(v => v != null);
+  const avgKa = kas.length ? kas.reduce((a, b) => a + b, 0) / kas.length : null;
+  const tier = textureTier(avgKa);
+  const [low, high] = range[tier];
+  const swatches = ['#E3C9A0', '#C69F6B', '#8F5E2A', '#EDEDEA', '#B9D6EC', '#6FA8D6', '#2F6EAE'];
+  return `<div class="predict-lg"><div class="predict-sw">${swatches.map(c => `<i style="background:${c}"></i>`).join('')}</div><div class="predict-ln"><span>${low}–${high} ${TIER_NAME[tier]}</span></div></div>`;
 }
+
+// ── Row ordering (§3.1) ──────────────────────────────────────
+// "For each GERK, in this order: 1. per združi group: the group row (only
+// if the group has no lab value), then its members; 2. predicted segments.
+// Lab segments that are not in a group are not rows."
+function orderedMatrixRows() {
+  const segs = current.segments;
+  const rows = [];
+  const seenGroups = new Set();
+  for (const s of segs) {
+    if (s.role === 'member' && !seenGroups.has(s.group_id)) {
+      seenGroups.add(s.group_id);
+      const groupRow = segs.find(x => x.role === 'group' && x.group_id === s.group_id);
+      if (groupRow) rows.push(groupRow);
+      for (const m of segs) if (m.role === 'member' && m.group_id === s.group_id) rows.push(m);
+    }
+  }
+  for (const s of segs) if (s.role === 'predicted') rows.push(s);
+  return rows;
+}
+function orderedTableRows() {
+  const matrixRows = orderedMatrixRows();
+  const matrixIds = new Set(matrixRows.map(r => r.rowId));
+  const labRows = current.segments.filter(s => s.role === 'lab');
+  return [...matrixRows, ...labRows.filter(s => !matrixIds.has(s.label))];
+}
+
+// ── Matrix table (always visible — not a popup) ──────────────
+function renderMatrixTable() {
+  const rows = orderedMatrixRows();
+  if (!rows.length) return '';
+  const sources = [...current.ownSources].sort((a, b) => (a.id.startsWith('G:') ? 0 : 1) - (b.id.startsWith('G:') ? 0 : 1));
+  const confirmedCount = rows.filter(r => r.confirmed).length;
+  const head = `<tr><th>Segment</th>${sources.map(s => `<th>${esc(s.label)}</th>`).join('')}<th class="predict-ok">Potrdi</th></tr>`;
+  const body = rows.map(r => renderMatrixRow(r, sources)).join('');
+  return `
+    <p class="predict-hint">${confirmedCount} od ${rows.length} vrstic potrjenih</p>
+    <div class="predict-values-wrap"><table class="predict-t">
+      <thead>${head}</thead>
+      <tbody>${body}</tbody>
+    </table></div>`;
+}
+function renderMatrixRow(r, sources) {
+  const isMember = r.role === 'member';
+  const picked = current.pickedRow === r.rowId;
+  const locked = r.confirmed;
+  const rv = isMember ? null : current.rowValues.get(r.rowId);
+  const shareMap = new Map((rv?.shares || []).map(s => [s.id, s.pct]));
+  const cells = sources.map(s => {
+    if (isMember) {
+      if (s.id === `G:${r.group_id}`) {
+        const groupArea = current.segments.filter(x => x.group_id === r.group_id && x.role === 'member').reduce((a, m) => a + (Number(m.area_ha) || 0), 0);
+        const pct = groupArea > 0 ? Math.round((Number(r.area_ha) || 0) / groupArea * 100) : 100;
+        return `<td class="is-member">bal ${pct}%</td>`;
+      }
+      return `<td></td>`;
+    }
+    const pct = shareMap.get(s.id);
+    if (picked && !locked) {
+      return `<td><input type="number" class="predict-in${rv.edited ? ' ed' : ''}" min="0" max="100" value="${pct ?? ''}" data-action="predict-pct-input" data-row="${esc(r.rowId)}" data-source="${esc(s.id)}"></td>`;
+    }
+    return `<td class="${rv.edited ? 'is-calc' : ''}">${pct != null ? pct + '%' : ''}</td>`;
+  }).join('');
+  const rowClasses = [!isMember ? 'predict-row--pick' : '', picked ? 'predict-row--hl' : '', locked ? 'predict-row--lock' : ''].filter(Boolean).join(' ');
+  const label = isMember ? `${esc(rowLabel(`G:${r.group_id}`))} - ${esc(r.label)}` : esc(rowLabel(r.rowId));
+  const pickAttr = isMember ? '' : ` data-action="predict-pick-row" data-row="${esc(r.rowId)}"`;
+  const confirmCell = `<td class="predict-ok"><label class="predict-cb"><input type="checkbox" data-action="predict-row-confirm" data-row="${esc(r.rowId)}" ${locked ? 'checked' : ''}></label></td>`;
+  return `<tr class="${rowClasses}"${pickAttr}><td>${label}</td>${cells}${confirmCell}</tr>`;
+}
+
+// ── Values table ─────────────────────────────────────────────
+function renderValuesTable() {
+  const rows = orderedTableRows();
+  const head = `<tr><th>Segment</th><th>Kind</th><th>Ha</th><th>VRA</th>${ELEMENTS.map(el => `<th>${esc(el.label)}</th>`).join('')}</tr>`;
+  const body = rows.map(s => {
+    const kindBadge = s.role === 'lab' ? `<span class="predict-k k-lab">LAB</span>`
+      : s.role === 'member' ? `<span class="predict-k k-pool">ZDRUŽI</span>`
+      : `<span class="predict-k k-calc">CALC</span>`;
+    const vraTxt = s.prod_mean != null ? Math.round(s.prod_mean * 100) : '—';
+    const cells = ELEMENTS.map(el => {
+      const v = s.values[el.key];
+      if (TYPED_ELEMENTS.includes(el.key) && s.role !== 'lab') {
+        const confirmed = !!v?.isConfirmed;
+        return `<td>
+          <input type="number" class="predict-cv${v?.isTyped || confirmed ? ' ed' : ''}" data-action="predict-typed-input" data-segment="${esc(s.label)}" data-element="${el.key}" value="${v ? v.shown : ''}" ${confirmed ? 'disabled' : ''}>
+          <input type="checkbox" class="predict-cc" data-action="predict-value-confirm" data-segment="${esc(s.label)}" data-element="${el.key}" ${confirmed ? 'checked' : ''}>
+        </td>`;
+      }
+      if (!v) return `<td class="predict-na">—</td>`;
+      return `<td class="${v.isLab ? 'is-lab' : 'is-calc'}">${fmtVal(v.shown)}</td>`;
+    }).join('');
+    const label = s.role === 'member' ? `${esc(rowLabel(`G:${s.group_id}`))} - ${esc(s.label)}` : esc(s.label);
+    return `<tr><td>${label}</td><td>${kindBadge}</td><td>${fmtVal(roundShown(s.area_ha))}</td><td>${vraTxt}</td>${cells}</tr>`;
+  }).join('');
+  return `<div class="predict-values-wrap"><table class="predict-t"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+}
+function fmtVal(v) { return v == null ? '—' : String(v); }
 
 // ── Render ───────────────────────────────────────────────────
 function renderCurrent() {
   const { gerk_code, farmer, country, segments } = current;
-  const predictedRows = segments.filter(s => s.role !== 'lab' && s.role !== 'member');
-  const confirmedCount = predictedRows.filter(s => s.confirmed).length;
-  els.summary.innerHTML = `<strong>${esc(gerk_code)}</strong><span>${esc(farmer || '—')} · ${esc(country)} · ${segments.length} segm., ${confirmedCount}/${predictedRows.length} potrjenih</span>`;
+  const matrixRows = orderedMatrixRows();
+  const confirmedCount = matrixRows.filter(s => s.confirmed).length;
+  const realSegments = segments.filter(s => s.role !== 'group');
+  const totalArea = realSegments.reduce((a, s) => a + (Number(s.area_ha) || 0), 0);
 
   const geoSegments = segments.filter(s => s.geojson);
   const { project, viewSize } = buildProjector(geoSegments);
   const mapsHtml = MAP_KINDS.map(m => `
-    <div class="predict-map">
-      <div class="predict-map-title">${esc(m.label)}</div>
-      <div class="predict-map-svg-wrap">${renderMapSvg(geoSegments, project, viewSize, m.key)}</div>
-    </div>`).join('');
-
-  const rows = segments.map(s => {
-    const pickable = s.role === 'predicted' || s.role === 'group';
-    const cells = ELEMENTS.map(el => {
-      const v = s.values[el.key];
-      if (TYPED_ELEMENTS.includes(el.key) && (s.role === 'predicted' || s.role === 'member' || s.role === 'group')) {
-        const confirmed = !!v?.isConfirmed;
-        const typed = !!v?.isTyped;
-        const cls = confirmed ? 'predict-val--lab' : typed ? 'predict-val--calc' : 'predict-val--calc';
-        return `<td class="predict-typed-cell">
-          <input type="number" class="predict-input--typed ${cls}" data-action="predict-typed-input" data-segment="${esc(s.label)}" data-element="${el.key}" value="${v ? v.shown : ''}" ${confirmed ? 'disabled' : ''}>
-          <input type="checkbox" data-action="predict-value-confirm" data-segment="${esc(s.label)}" data-element="${el.key}" ${confirmed ? 'checked' : ''} title="Potrdi vrednost">
-        </td>`;
-      }
-      if (!v) return `<td class="predict-val--na">—</td>`;
-      return `<td class="${v.isLab ? 'predict-val--lab' : 'predict-val--calc'}" title="${v.isLab ? 'lab. vrednost' : 'izračunano'}">${fmtVal(v.shown)}</td>`;
-    }).join('');
-    const labelCell = pickable
-      ? `<button type="button" class="predict-row-link" data-action="predict-pick-row" data-row="${esc(s.rowId)}">${esc(s.label)}</button>${s.confirmed ? ' <span class="fert-badge fert-badge--ok">OK</span>' : ''}`
-      : `${esc(s.label)}${s.role === 'member' ? ' <span class="fert-muted">(član)</span>' : ''}`;
-    return `<tr class="${s.role === 'lab' ? 'predict-row--lab' : ''}${s.rowId === current.pickedRow ? ' fert-row--selected' : ''}"><td>${labelCell}</td>${cells}</tr>`;
-  }).join('');
+    <figure class="predict-map">
+      <figcaption>${esc(m.label)}${m.unit ? `<small>${esc(m.unit)}</small>` : ''}</figcaption>
+      ${renderMapSvg(geoSegments, project, viewSize, m.key)}
+      ${renderLegend(m.key, segments)}
+    </figure>`).join('');
 
   els.body.innerHTML = `
-    <div class="predict-maps${bigMaps ? ' predict-maps--big' : ''}">${mapsHtml}</div>
-    <p class="fert-hint">Poudarjeno = laboratorijska vrednost. Ležeče = izračunana (model), z vgrajenim ±5 % razponom. Klikni oznako segmenta za urejanje virov. P2O5/K2O lahko vpišeš neposredno in potrdiš.</p>
-    ${renderMatrixPanel()}
-    <div class="predict-values-wrap">
-      <table class="predict-values-table">
-        <thead><tr><th>Segment</th>${ELEMENTS.map(el => `<th>${esc(el.label)}</th>`).join('')}</tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
+    <div class="predict-card">
+      <div class="predict-head">
+        <strong>GERK ${esc(gerk_code)}</strong>
+        <span>${fmtVal(roundShown(totalArea))} ha · ${realSegments.length} segmentov · ${esc(farmer || '—')} · ${esc(country)}</span>
+        <span class="predict-prog">${confirmedCount} od ${matrixRows.length} vrstic potrjenih</span>
+      </div>
+      <div class="predict-maps${bigMaps ? ' predict-maps--big' : ''}">${mapsHtml}</div>
+      <p class="predict-hint">Poudarjeno = laboratorijska vrednost. Ležeče = izračunana (model), z vgrajenim ±5 % razponom. Klikni vrstico v spodnji tabeli za urejanje virov.</p>
+      ${renderMatrixTable()}
+      ${renderValuesTable()}
     </div>`;
 }
-function fmtVal(v) { return v == null ? '—' : String(v); }
 
 // ── CSV export (§5 Buttons / "Export CSV columns") ───────────
 function csvEscape(v) {
