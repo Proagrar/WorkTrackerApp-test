@@ -605,7 +605,11 @@ function onBodyChange(e) {
     const { segment, element } = e.target.dataset;
     const v = e.target.value === '' ? null : Number(e.target.value);
     if (v == null || Number.isNaN(v)) return;
-    saveTypedValue(segment, element, v).then(() => { refreshSegmentDisplay(segment); renderCurrent(); });
+    saveTypedValue(segment, element, v).then(() => {
+      refreshSegmentDisplay(segment);
+      renderCurrent();
+      refocus(`[data-action="predict-typed-input"][data-segment="${CSS.escape(segment)}"][data-element="${element}"]`);
+    });
     return;
   }
   if (e.target.matches('[data-action="predict-value-confirm"]')) {
@@ -621,11 +625,23 @@ function sharesOf(rowId) {
   const rv = current.rowValues.get(rowId);
   return rv ? rv.shares : [];
 }
+// Re-renders destroy and rebuild the whole table, which would otherwise
+// drop focus/cursor on every single cell edit — restore it afterwards so
+// typing/tabbing through the matrix (or the typed P2O5/K2O inputs) stays
+// usable instead of feeling like it "jumps" after each change.
+function refocus(selector) {
+  const el = els.body.querySelector(selector);
+  if (el) { el.focus(); if (el.select) el.select(); }
+}
 function onPctChange(rowId, sourceId, value) {
   const pct = value === '' ? 0 : Math.max(0, Number(value) || 0);
   const shares = sharesOf(rowId).filter(s => s.id !== sourceId);
   if (pct > 0) shares.push({ id: sourceId, pct });
-  saveRowFormula(rowId, shares).then(() => { refreshRow(rowId); renderCurrent(); });
+  saveRowFormula(rowId, shares).then(() => {
+    refreshRow(rowId);
+    renderCurrent();
+    refocus(`[data-action="predict-pct-input"][data-row="${CSS.escape(rowId)}"][data-source="${CSS.escape(sourceId)}"]`);
+  });
 }
 
 // ── Colours (§4) ─────────────────────────────────────────────

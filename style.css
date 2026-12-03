@@ -4040,7 +4040,7 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .predict-map { margin: 0; min-width: 0; display: grid; gap: 4px; align-content: start; }
 .predict-map figcaption { font: 700 13px var(--p-body); color: #1F5C3A; }
 .predict-map figcaption small { font-weight: 500; color: var(--p-muted); margin-left: 4px; }
-.predict-map svg { width: 100%; height: auto; display: block; background: color-mix(in srgb, var(--p-panel) 60%, transparent); border-radius: 6px; }
+.predict-map svg { width: 100%; aspect-ratio: 1 / 1; display: block; background: color-mix(in srgb, var(--p-panel) 60%, transparent); border-radius: 6px; }
 .predict-map path.predict-poly { stroke: #444441; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: pointer; }
 .predict-map path.predict-nodata { fill: #FFFFFF; stroke-dasharray: 3 2; }
 .predict-map g.predict-hl path { stroke: #000; stroke-width: 3; }
