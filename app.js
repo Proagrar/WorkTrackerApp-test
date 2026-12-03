@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.183';
+const APP_VERSION = 'v4.184';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -97,6 +97,7 @@ const woAddExistingGerkBtn = document.getElementById('woAddExistingGerkBtn');
 const woImportZonesWrap = document.getElementById('woImportZonesWrap');
 const woKmlInput = document.getElementById('woKmlInput');
 const woImportZonesPickBtn = document.getElementById('woImportZonesPickBtn');
+const woOneSoilImportBtn = document.getElementById('woOneSoilImportBtn');
 const woImportZonesForm = document.getElementById('woImportZonesForm');
 const woImportZonesFiles = document.getElementById('woImportZonesFiles');
 const woImportZonesGerkList = document.getElementById('woImportZonesGerkList');
@@ -4520,7 +4521,7 @@ function showKmlImportError(msg) {
 function renderKmlImportFiles() {
   woImportZonesFiles.innerHTML = pendingKmlImports.map((imp, i) => `
     <div class="wlg-import-zones-file-row">
-      <span class="wlg-import-zones-filename">${escHtml(imp.file.name)} (${imp.segments.length} ${imp.segments.length === 1 ? 'cona' : 'cone'})</span>
+      <span class="wlg-import-zones-filename">${imp.file ? escHtml(imp.file.name) : `OneSoil${imp.productivity?.length ? ' (+ VRA)' : ''}`} (${imp.segments.length} ${imp.segments.length === 1 ? 'cona' : 'cone'})</span>
       <input type="text" class="sample-field-input wlg-import-zones-file-gerk" data-index="${i}" placeholder="GERK" list="woImportZonesGerkList" autocomplete="off" value="${escHtml(imp.gerkCode)}">
       ${pendingKmlImports.length > 1 ? `<button type="button" class="btn btn-icon wlg-import-zones-file-remove" data-index="${i}" aria-label="Odstrani datoteko" title="Odstrani datoteko">✕</button>` : ''}
     </div>`).join('');
@@ -4577,6 +4578,46 @@ async function onKmlFileSelected(input) {
 function cancelKmlImport() {
   pendingKmlImports = [];
   woImportZonesForm.hidden = true;
+}
+
+// Fetches a GERK's zone geometry + VRA productivity straight from OneSoil
+// (onesoil-fetch-segmentation Edge Function) instead of a manual KML
+// export/upload — feeds the exact same pendingKmlImports/confirm flow as
+// onKmlFileSelected above, so every existing safety check (replace-
+// confirmation, duplicate-label check, import_gerk_segmentation RPC)
+// applies unchanged. Single GERK per click (prompt, not a file picker) —
+// matches how one KML file = one field already works today.
+async function onOneSoilImportClick() {
+  const gerkCode = (prompt('Koda GERK-a za uvoz iz OneSoila:') || '').trim();
+  if (!gerkCode) return;
+
+  woImportZonesError.hidden = true;
+  woOneSoilImportBtn.disabled = true;
+  woOneSoilImportBtn.textContent = 'Iščem v OneSoilu…';
+  try {
+    const existingGerk = (currentDetailWorkOrder.delovni_nalogi_gerki || []).find(g => g.gerk_code === gerkCode);
+    const { data, error } = await supabase.functions.invoke('onesoil-fetch-segmentation', {
+      body: { gerk_code: gerkCode, field_id: existingGerk?.field_id || null },
+    });
+    if (error) throw error;
+    if (data?.error) throw new Error(data.error);
+    if (!data?.segments?.length) throw new Error('OneSoil ni vrnil con.');
+
+    pendingKmlImports = [{ file: null, segments: data.segments, gerkCode, productivity: data.productivity || [] }];
+    woImportZonesGerkList.innerHTML = (currentDetailWorkOrder.delovni_nalogi_gerki || [])
+      .map(g => `<option value="${escHtml(g.gerk_code)}">`).join('');
+    renderKmlImportFiles();
+    woImportZonesType.value = 'vzorčenje';
+    woImportZonesGlobina.value = '';
+    updateImportZonesGlobinaVisibility();
+    woImportZonesDate.value = todayISO();
+    woImportZonesForm.hidden = false;
+  } catch (e) {
+    showKmlImportError(`OneSoil: ${e.message || e}`);
+  } finally {
+    woOneSoilImportBtn.disabled = false;
+    woOneSoilImportBtn.textContent = 'Uvozi iz OneSoil';
+  }
 }
 
 async function confirmKmlImport(btn) {
@@ -4636,6 +4677,18 @@ async function confirmKmlImport(btn) {
           p_segments:   imp.segments,
         });
         if (importError) throw importError;
+
+        // Imported straight from OneSoil (not a KML file) and it came with
+        // productivity numbers — persist them now that there's a real
+        // segmentation_id to key them against. A failure here shouldn't
+        // undo the geometry import that already succeeded, so it's logged,
+        // not thrown.
+        if (imp.productivity?.length) {
+          const { data: prodData, error: prodError } = await supabase.functions.invoke('onesoil-save-productivity', {
+            body: { segmentation_id: segmentationId, productivity: imp.productivity },
+          });
+          if (prodError || prodData?.error) console.warn('OneSoil productivity save failed for', gerkCode, prodError || prodData?.error);
+        }
 
         // Ha priority: KML import (actual measured geometry) > manual entry
         // > fields registry — a freshly imported zone's own area
@@ -4729,6 +4782,7 @@ function updateImportZonesGlobinaVisibility() {
 
 woImportZonesPickBtn.addEventListener('click', () => woKmlInput.click());
 woKmlInput.addEventListener('change', () => onKmlFileSelected(woKmlInput));
+woOneSoilImportBtn.addEventListener('click', onOneSoilImportClick);
 woImportZonesType.addEventListener('change', updateImportZonesGlobinaVisibility);
 woImportZonesCancelBtn.addEventListener('click', cancelKmlImport);
 woImportZonesConfirmBtn.addEventListener('click', () => confirmKmlImport(woImportZonesConfirmBtn));
