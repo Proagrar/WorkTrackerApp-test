@@ -3992,3 +3992,49 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .kartica-extra[open] summary { margin-bottom: var(--space-5); }
 .kartica-extra-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-7); }
 
+/* ── Napovedni model (predict.js) ─────────────────────────────
+   Phase 3: read-only — GERK picker, 6 maps, values table. Reuses
+   .fert-*/.gerk-* tokens for chrome; the maps are plain inline SVG built
+   from gerk_segment.polygon_points, no basemap. */
+.predict-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-5); }
+.predict-picker { position: relative; min-width: 280px; }
+.predict-summary { display: flex; flex-direction: column; gap: 2px; font-size: .8125rem; color: var(--text-secondary); }
+.predict-summary strong { color: var(--text-primary); font-size: .9375rem; }
+
+.predict-maps { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--space-5); }
+.predict-maps--big { grid-template-columns: repeat(3, 1fr); gap: var(--space-7); }
+@media (max-width: 1100px) { .predict-maps { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 560px) { .predict-maps { grid-template-columns: repeat(2, 1fr); } .predict-maps--big { grid-template-columns: repeat(2, 1fr); } }
+
+.predict-map { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); background: var(--surface); border: 1px solid var(--border-light); border-radius: var(--radius-md); min-width: 0; }
+.predict-map-title { font-size: .75rem; font-weight: 700; color: var(--text-secondary); text-align: center; }
+.predict-map-svg-wrap { width: 100%; aspect-ratio: 1; }
+.predict-map-svg-wrap svg { width: 100%; height: 100%; display: block; }
+.predict-seg-poly { stroke: var(--surface); stroke-width: 1.5; }
+.predict-seg-poly--nodata { fill: #FFFFFF; stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.predict-seg-label { font-size: 9px; font-weight: 700; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+
+.predict-values-wrap { overflow-x: auto; }
+.predict-values-table { width: 100%; border-collapse: collapse; font-size: .8125rem; white-space: nowrap; }
+.predict-values-table th, .predict-values-table td { padding: 6px 10px; border-bottom: 1px solid var(--border-light); text-align: right; font-variant-numeric: tabular-nums; }
+.predict-values-table th:first-child, .predict-values-table td:first-child { text-align: left; }
+.predict-values-table thead th { position: sticky; top: 0; background: var(--surface); font-size: .6875rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700; }
+.predict-val--lab { font-weight: 700; color: var(--text-primary); }
+.predict-val--calc { font-style: italic; font-size: .75rem; }
+.predict-val--na { color: var(--text-muted); font-style: normal; }
+.predict-row--lab td:first-child { font-weight: 700; }
+
+/* Phase 4 — editable matrix + typed P2O5/K2O */
+.predict-typed-cell { display: flex; align-items: center; justify-content: flex-end; gap: 4px; white-space: nowrap; }
+.predict-input--typed { width: 64px; height: 26px; padding: 0 4px; font-size: .8125rem; text-align: right; border: 1.5px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.predict-input--typed:disabled { background: var(--background); color: var(--text-primary); }
+
+.predict-matrix { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-5) var(--space-6); background: var(--surface); border: 1.5px solid var(--blue-100); border-radius: var(--radius-md); }
+.predict-matrix-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+.predict-matrix-table { width: 100%; border-collapse: collapse; font-size: .8125rem; }
+.predict-matrix-table th, .predict-matrix-table td { padding: 5px 8px; border-bottom: 1px solid var(--border-light); }
+.predict-matrix-table td:nth-child(2) { width: 90px; }
+.predict-matrix-table input[type="number"] { width: 72px; height: 28px; padding: 0 6px; border: 1.5px solid var(--border); border-radius: var(--radius-sm); text-align: right; }
+.predict-row-link { background: none; border: 0; padding: 0; color: var(--blue-800); font-weight: 600; cursor: pointer; text-decoration: underline; text-decoration-color: transparent; }
+.predict-row-link:hover { text-decoration-color: var(--blue-800); }
+

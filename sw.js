@@ -1,4 +1,4 @@
-const CACHE = 'worktracker-v4.173';
+const CACHE = 'worktracker-v4.175';
 const SHELL = [
   './index.html',
   './app.html',
@@ -11,6 +11,7 @@ const SHELL = [
   './fert-calc.js',
   './kartica-kmeta.js',
   './shipping.js',
+  './predict.js',
   './manifest.json',
   './icons/icon.svg',
   './icons/Proagrar_LOGO.png',

@@ -301,6 +301,7 @@
             <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-fert-view="lab">Analize tal</button>
             <button type="button" class="fert-subnav-btn fert-subnav-btn--active" role="tab" aria-selected="true" data-fert-view="plans">Načrti</button>
             <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-fert-view="settings">Nastavitve</button>
+            <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-fert-view="predict">Napovedni model</button>
           </div>
           <div class="fert-head-actions">
             <button type="button" id="fertNewPlanBtn" class="btn btn-primary btn-sm">+ Nov načrt</button>
@@ -384,6 +385,13 @@
           <!-- view / edit / review-and-confirm, rendered by fertilization.js (renderSettings) -->
           <div id="fertSettingsBody"></div>
         </div>
+
+        <!-- Napovedni model — Edit E port (predict.js). Phase 3: read-only
+             (GERK picker, 6 maps, values table). Editable matrix + confirm
+             + typed P2O5/K2O + CSV export come in Phase 4. See
+             docs/EDIT_E_TECHNICAL_SPEC 1.md / project_predict_model_plan
+             memory. -->
+        <div id="fertViewPredict" class="fert-view" hidden></div>
       </section>
     </div>
 
@@ -1600,6 +1608,7 @@
   <script type="module" src="fertilization.js"></script>
   <script type="module" src="kartica-kmeta.js"></script>
   <script type="module" src="shipping.js"></script>
+  <script type="module" src="predict.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').then(reg => reg.update());

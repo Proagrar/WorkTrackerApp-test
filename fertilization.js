@@ -27,6 +27,7 @@ const els = {
     import: document.getElementById('fertViewImport'),
     settings: document.getElementById('fertViewSettings'),
     wizard: document.getElementById('fertViewWizard'),
+    predict: document.getElementById('fertViewPredict'),
   },
   newPlanBtn: document.getElementById('fertNewPlanBtn'),
   planSearch: document.getElementById('fertPlanSearch'),
@@ -147,6 +148,7 @@ function showView(view) {
   }
   if (view === 'settings' && !settingsLoaded) loadSettings();
   if (view === 'plans') loadPlans();
+  if (view === 'predict') window.predictOnShow?.();
 }
 
 // may the current sub-view be left for `target`? asks about unsaved work first
