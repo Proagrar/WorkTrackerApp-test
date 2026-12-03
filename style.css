@@ -4040,12 +4040,17 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .predict-map { margin: 0; min-width: 0; display: grid; gap: 4px; align-content: start; }
 .predict-map figcaption { font: 700 13px var(--p-body); color: #1F5C3A; }
 .predict-map figcaption small { font-weight: 500; color: var(--p-muted); margin-left: 4px; }
-/* A square box sized purely from width (padding-bottom trick) — more
-   reliable than CSS aspect-ratio inside an auto-sized grid track, which
-   some browsers collapse to near-zero height when several siblings share
-   a row (observed 2026-12-04: only the first of 6 maps rendered). */
-.predict-map-frame { position: relative; width: 100%; padding-bottom: 100%; border-radius: 6px; background: color-mix(in srgb, var(--p-panel) 60%, transparent); }
-.predict-map svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* The SVG carries its own explicit width/height attributes (not just a
+   viewBox), so it sizes like a plain <img> with a definite intrinsic
+   ratio — width:100%/height:auto then derives height purely from the
+   resolved column width, with no dependency on grid row auto-sizing.
+   Two earlier attempts relied on the grid to supply height (viewBox-only
+   SVG with CSS height:auto, then CSS aspect-ratio on the frame) and both
+   collapsed to near-zero height for 5 of 6 maps inside this auto-sized
+   grid track (observed 2026-12-04) — this sidesteps that class of bug
+   entirely instead of trying a third grid-dependent trick. */
+.predict-map-frame { width: 100%; border-radius: 6px; background: color-mix(in srgb, var(--p-panel) 60%, transparent); overflow: hidden; }
+.predict-map svg { display: block; width: 100%; height: auto; }
 .predict-map path.predict-poly { stroke: #444441; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: pointer; }
 .predict-map path.predict-nodata { fill: #FFFFFF; stroke-dasharray: 3 2; }
 .predict-map g.predict-hl path { stroke: #000; stroke-width: 3; }

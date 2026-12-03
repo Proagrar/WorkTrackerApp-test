@@ -748,7 +748,11 @@ function renderMapSvg(segments, project, viewSize, kind) {
     }
     parts.push(`</g>`);
   }
-  return `<svg viewBox="0 0 ${viewSize.toFixed(2)} ${viewSize.toFixed(2)}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;
+  // width/height (not just viewBox) give the SVG a definite intrinsic
+  // ratio, so CSS width:100%/height:auto sizes it like a plain <img> —
+  // see the style.css comment above .predict-map-frame for why this
+  // replaced two earlier, grid-dependent sizing attempts.
+  return `<svg viewBox="0 0 ${viewSize.toFixed(2)} ${viewSize.toFixed(2)}" width="${viewSize.toFixed(2)}" height="${viewSize.toFixed(2)}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;
 }
 
 function renderLegend(kind, segments) {
