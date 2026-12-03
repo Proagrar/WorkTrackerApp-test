@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.171';
+const APP_VERSION = 'v4.173';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -969,6 +969,12 @@ function buildGerkPlanRows(workOrder, todaysGerks) {
     // its real owner/date so an admin editing it doesn't default the
     // edit panel to the currently-viewed date/operator — see saveGerkEdit.
     const lockedOther = locked && locked !== mine ? locked : null;
+    // RLS no longer lets a plain operator read another operator's row at
+    // all (others is empty for them even when someone else really did
+    // start/finish this GERK) — get_order_locked_gerks is the only
+    // surviving signal in that case: enough to disable Start/show
+    // "already done", never enough to reveal who or when.
+    const anonLocked = !locked && !!currentLockedGerks[pf.gerk_code]?.locked;
     return {
       code:      pf.gerk_code,
       gerkId:    pf.id,
@@ -978,7 +984,8 @@ function buildGerkPlanRows(workOrder, todaysGerks) {
       startTime: locked?.start_time ?? null,
       endTime:   locked?.end_time ?? null,
       duration:  locked?.duration ?? null,
-      completed: locked?.completed ?? false,
+      completed: locked?.completed ?? (anonLocked && !!currentLockedGerks[pf.gerk_code]?.completed),
+      anonLocked,
       ownerId:   lockedOther?.work_logs?.operator_id ?? null,
       ownerDate: lockedOther?.work_logs?.work_date ?? null,
       canEnd:    !!mine?.start_time && !mine?.completed,
@@ -992,10 +999,13 @@ function buildGerkPlanRows(workOrder, todaysGerks) {
     const others = othersByCode[g.gerk_code] || [];
     const locked = lockedEntryFor(g, others);
     const lockedOther = locked && locked !== g ? locked : null;
+    const anonLocked = !locked && !!currentLockedGerks[g.gerk_code]?.locked;
     rows.push({
       code: g.gerk_code, hectares: g.hectares, lokacija: null,
       startTime: locked?.start_time ?? null, endTime: locked?.end_time ?? null,
-      duration: locked?.duration ?? null, completed: locked?.completed ?? false,
+      duration: locked?.duration ?? null,
+      completed: locked?.completed ?? (anonLocked && !!currentLockedGerks[g.gerk_code]?.completed),
+      anonLocked,
       ownerId:   lockedOther?.work_logs?.operator_id ?? null,
       ownerDate: lockedOther?.work_logs?.work_date ?? null,
       canEnd: !!g.start_time && !g.completed,
@@ -1379,7 +1389,7 @@ function renderWorkLogGerkRows(rows) {
     const ha   = r.hectares != null ? `${Number(r.hectares).toFixed(2)} ha` : (f?.area ? `${f.area} ha` : '');
     const meta = [ha, r.lokacija].filter(Boolean).join(' · ');
     const completed = !!r.completed;
-    const locked    = !!r.startTime; // any start recorded anywhere — mine or someone else's
+    const locked    = !!r.startTime || !!r.anonLocked; // any start recorded anywhere — mine, someone else's (visible), or someone else's (anonymous, see anonLocked)
     const canEnd    = !!r.canEnd;    // only the entry's own operator may press Konec
     const samples   = r.samples || [];
     const others    = r.otherEntries || [];
@@ -1399,9 +1409,9 @@ function renderWorkLogGerkRows(rows) {
         </div>
         <div class="wlg-times">
           <button type="button" class="wlg-toggle-btn" data-action="wlg-start" ${locked ? 'disabled' : ''}>Start</button>
-          <span class="wlg-time-value" data-role="start-value">${fmtClock(r.startTime)}</span>
+          <span class="wlg-time-value" data-role="start-value">${r.anonLocked && !r.startTime ? '🔒' : fmtClock(r.startTime)}</span>
           <button type="button" class="wlg-toggle-btn" data-action="wlg-end" ${canEnd ? '' : 'disabled'}>Konec</button>
-          <span class="wlg-time-value" data-role="end-value">${fmtClock(r.endTime)}</span>
+          <span class="wlg-time-value" data-role="end-value">${r.anonLocked && !r.endTime ? (completed ? '🔒' : '') : fmtClock(r.endTime)}</span>
           <button type="button" class="btn btn-icon wlg-edit-btn" data-action="wlg-edit-toggle" aria-label="Uredi čas">✎</button>
         </div>
         <div class="wlg-edit-panel" hidden>
@@ -1418,6 +1428,10 @@ function renderWorkLogGerkRows(rows) {
           <button type="button" class="btn btn-secondary btn-sm" data-action="wlg-edit-cancel">Prekliči</button>
           ${isAdminView() && r.gerkId ? `<button type="button" class="btn btn-danger btn-sm" data-action="wlg-remove-gerk" data-gerk-row-id="${escHtml(r.gerkId)}">Odstrani GERK</button>` : ''}
         </div>
+        ${r.anonLocked ? `
+        <div class="wlg-others">
+          <span class="wlg-others-item">${completed ? '✓' : '•'} Že oddelano (podrobnosti vidi admin/vodja organizacije)</span>
+        </div>` : ''}
         ${others.length ? `
         <div class="wlg-others">
           ${others.map(o => {
@@ -2052,7 +2066,8 @@ let currentDetailWorkOrder = null;
 let currentDetailLogId     = null;
 let currentDetailDate      = null;
 let currentRoadTimeEntries = [];
-let currentAllGerkEntries  = []; // every operator's work_log_gerks for this work order — powers the "who else worked on this" view
+let currentAllGerkEntries  = []; // every operator's work_log_gerks for this work order — powers the "who else worked on this" view (admin/supervisor only, see canSeeOtherOperators)
+let currentLockedGerks     = {}; // gerk_code -> {locked, completed}, from get_order_locked_gerks — the privacy-safe "already done by someone" fact for plain operators, who can no longer read other operators' raw work_logs rows (RLS, 2026-12-02)
 let currentCapturedPoints  = []; // gerk_captured_point rows for this work order — the right-side map capture panel
 let currentGerkSegments    = []; // get_work_order_gerk_segments rows — one per imported zone, powers the per-GERK badge + map layer
 let currentGerkShapes      = []; // get_work_order_gerk_shapes rows — official ARKOD registry boundary per GERK code, fallback for the ZIP export when there's no KML-imported zone
@@ -2108,6 +2123,13 @@ async function openWorkOrderDetail(workOrder, planId = null) {
   if (isAdminView()) loadPlanDateForDetail(workOrder.id, planId); // fire-and-forget, re-renders the header itself once resolved
   if (isAdminView()) loadIzvajalecEditOptions(); // fire-and-forget, same — see below
 
+  // fields (incl. each GERK's own GPS pin) only ever loads once, at boot —
+  // a session left open for hours would keep showing/missing a pin from
+  // whatever fields looked like that morning, with no way to tell it was
+  // stale (Matej, 2026-12-03: "za isti GERK jaz vidim piko, nekdo drug ne").
+  // Awaited (not fire-and-forget) — renderWorkLogGerkRows below reads
+  // `fields` directly, so it must already be current before that render.
+  await loadFields();
   await loadDetailForDate();
 
   showModalAnimated(formModal);
@@ -2931,6 +2953,14 @@ async function loadDetailForDate() {
   renderRoadTimeList();
 
   currentAllGerkEntries = allEntries || [];
+  // A plain operator's own RLS no longer returns other operators' rows at
+  // all (tightened 2026-12-02 — a job split between two people must not
+  // leak the other's name/times), so this RPC is the only source left for
+  // "someone already did this GERK" — fetched for everyone, cheap, and
+  // buildGerkPlanRows only falls back to it when the richer path has
+  // nothing (admin/supervisor keep seeing full detail via currentAllGerkEntries).
+  const { data: lockedRows } = await supabase.rpc('get_order_locked_gerks', { p_work_order_id: currentDetailWorkOrder.id });
+  currentLockedGerks = Object.fromEntries((lockedRows || []).map(r => [r.gerk_code, { locked: r.locked, completed: r.completed }]));
   renderWorkLogGerkRows(buildGerkPlanRows(currentDetailWorkOrder, existingLog?.work_log_gerks || []));
   updateOrderHeader();
 }
