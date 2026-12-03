@@ -69,7 +69,7 @@ const SEL_ICON_VIEW = `<svg width="16" height="16" viewBox="0 0 20 20" fill="non
 // holds other labs' and older years' files.
 els.importNameFilter.value = `proagrar ${new Date().getFullYear()}`;
 
-let currentView = 'plans';
+let currentView = 'lab';
 let labResults = [];
 let labAllRows = []; // "linked" mode's real row set — see loadQualifyingSegments()
 let labLoaded = false;
@@ -167,9 +167,10 @@ for (const btn of els.subnavBtns) btn.addEventListener('click', () => {
   if (canLeaveView(btn.dataset.fertView)) showView(btn.dataset.fertView);
 });
 // app.js's switchTab() shows/hides #panelGnojilni itself. The tab button
-// always leads back to the module's main screen, Načrti (Matej, 2026-10-30) —
-// unless the admin chooses to stay with unsaved work.
-els.tab.addEventListener('click', () => showView(canLeaveView('plans') ? 'plans' : currentView));
+// always leads back to the module's main screen, Analize tal (Matej,
+// 2026-12-04 — was Načrti) — unless the admin chooses to stay with
+// unsaved work.
+els.tab.addEventListener('click', () => showView(canLeaveView('lab') ? 'lab' : currentView));
 
 // ── Analize tal: list ────────────────────────────────────────
 // Read in the order the work flows (Matej, 2026-10-29): work order → GERK

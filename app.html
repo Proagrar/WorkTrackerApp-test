@@ -298,10 +298,10 @@
       <section class="logs-section wo-section">
         <div class="section-header fert-head">
           <div class="fert-subnav" role="tablist" aria-label="Izračun gnojila">
-            <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-fert-view="lab">Analize tal</button>
-            <button type="button" class="fert-subnav-btn fert-subnav-btn--active" role="tab" aria-selected="true" data-fert-view="plans">Načrti</button>
-            <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-fert-view="settings">Nastavitve</button>
+            <button type="button" class="fert-subnav-btn fert-subnav-btn--active" role="tab" aria-selected="true" data-fert-view="lab">Analize tal</button>
             <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-fert-view="predict">Napovedni model</button>
+            <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-fert-view="plans">Načrti</button>
+            <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-fert-view="settings">Nastavitve</button>
           </div>
           <div class="fert-head-actions">
             <button type="button" id="fertNewPlanBtn" class="btn btn-primary btn-sm">+ Nov načrt</button>
@@ -310,7 +310,7 @@
         </div>
 
         <!-- Načrti — one plan per field (GERK) and date (fert_plan*) -->
-        <div id="fertViewPlans" class="fert-view">
+        <div id="fertViewPlans" class="fert-view" hidden>
           <div class="fert-toolbar">
             <label class="fert-field">
               <span class="field-label">Iskanje</span>
@@ -336,7 +336,7 @@
         <div id="fertViewWizard" class="fert-view" hidden></div>
 
         <!-- Analize tal — lab_soil_result list -->
-        <div id="fertViewLab" class="fert-view" hidden>
+        <div id="fertViewLab" class="fert-view">
           <div class="fert-toolbar">
             <label class="fert-field">
               <span class="field-label">Iskanje</span>
