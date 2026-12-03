@@ -582,6 +582,14 @@ async function onResetClick() {
 function onBodyClick(e) {
   if (!current) return;
   if (e.target.closest('input, select, label')) return; // let inputs/checkboxes handle their own events
+  const mapCb = e.target.closest('[data-action="predict-map-value-confirm"]');
+  if (mapCb) {
+    const { segment, element } = mapCb.dataset;
+    const seg = current.segments.find(s => s.label === segment);
+    const v = seg?.values[element];
+    setValueConfirmed(segment, element, !v?.isConfirmed, v?.raw).then(() => { refreshSegmentDisplay(segment); renderCurrent(); });
+    return;
+  }
   const pickRow = e.target.closest('[data-action="predict-pick-row"]');
   if (pickRow) {
     const rowId = pickRow.dataset.row;
@@ -736,8 +744,12 @@ function renderMapSvg(segments, project, viewSize, kind) {
     } else {
       const v = seg.values[kind];
       // §4.3: maps colour lab values always; calculated values only once
-      // confirmed.
-      if (v && (v.isLab || seg.confirmed)) {
+      // confirmed. For P2O5/K2O specifically that's the value's OWN confirm
+      // (the map checkbox / values-table checkbox), not the row confirm —
+      // matching the reference tool's confirmedP()/colOnP(), which checks
+      // cellOK (value-level) for P2O5/K2O and isOK (row-level) for the rest.
+      const confirmedForColor = TYPED_ELEMENTS.includes(kind) ? !!v?.isConfirmed : seg.confirmed;
+      if (v && (v.isLab || confirmedForColor)) {
         const c = kind === 'ka' ? kaColor(v.shown, allKa) : colorForElement(kind, v.shown, seg.values.ka?.shown);
         fill = c.fill; nodata = !!c.dashed;
       }
@@ -756,9 +768,32 @@ function renderMapSvg(segments, project, viewSize, kind) {
     const centroidPt = pointOf(seg.centroid);
     if (centroidPt) {
       const [cx, cy] = project(centroidPt);
-      const vraPct = kind === 'vra' && seg.prod_mean != null ? Math.round(seg.prod_mean * 100) : null;
-      parts.push(`<text x="${cx.toFixed(1)}" y="${(cy - (vraPct != null ? 4 : 0)).toFixed(1)}">${esc(seg.label)}</text>`);
-      if (vraPct != null) parts.push(`<text x="${cx.toFixed(1)}" y="${(cy + 7).toFixed(1)}">${vraPct}</text>`);
+      if (kind === 'vra') {
+        const vraPct = seg.prod_mean != null ? Math.round(seg.prod_mean * 100) : null;
+        parts.push(`<text x="${cx.toFixed(1)}" y="${(cy - (vraPct != null ? 4 : 0)).toFixed(1)}">${esc(seg.label)}</text>`);
+        if (vraPct != null) parts.push(`<text x="${cx.toFixed(1)}" y="${(cy + 7).toFixed(1)}">${vraPct}</text>`);
+      } else {
+        // Non-VRA maps label the VALUE, not the segment code (matching the
+        // reference tool — see mapE() in the reference .html: `lbl` is
+        // always the element's value, never s.id, for p !== "VRA").
+        const v = seg.values[kind];
+        const showCb = TYPED_ELEMENTS.includes(kind) && seg.role !== 'lab' && v != null;
+        if (v != null) {
+          const ly = showCb ? cy - 6 : cy;
+          parts.push(`<text x="${cx.toFixed(1)}" y="${ly.toFixed(1)}">${esc(String(v.shown))}</text>`);
+        }
+        if (showCb) {
+          // Map checkbox for P2O5/K2O calculated segments — same confirm
+          // state (predict_value_confirmation) as the values table's own
+          // checkbox, toggled from either place (reference: .ue-mcc).
+          const on = !!v.isConfirmed;
+          const bx = cx - 9, by = cy + 4;
+          parts.push(`<g class="predict-mcc${on ? ' on' : ''}" data-action="predict-map-value-confirm" data-segment="${esc(seg.label)}" data-element="${kind}" role="checkbox" aria-checked="${on}">`);
+          parts.push(`<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="18" height="18" rx="3" />`);
+          if (on) parts.push(`<path d="M${(bx + 4).toFixed(1)},${(by + 9).toFixed(1)} l3.5,4 l6.5,-8" />`);
+          parts.push(`</g>`);
+        }
+      }
     }
     parts.push(`</g>`);
   }

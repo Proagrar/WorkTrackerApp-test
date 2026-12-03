@@ -4058,6 +4058,11 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .predict-map g.predict-fade { opacity: .28; }
 .predict-map text { font: 700 15px var(--p-mono); text-anchor: middle; dominant-baseline: middle; pointer-events: none; paint-order: stroke; stroke: rgba(255,255,255,.75); stroke-width: 3px; }
 .predict-map g.predict-calc text { font-style: italic; font-weight: 500; }
+.predict-map .predict-mcc { cursor: pointer; }
+.predict-map .predict-mcc rect { fill: #fff; stroke: #444441; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.predict-map .predict-mcc.on rect { fill: var(--p-full); stroke: var(--p-full); }
+.predict-map .predict-mcc path { fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.predict-map .predict-mcc:hover rect { stroke: #000; stroke-width: 2.2; }
 
 .predict-lg { display: grid; gap: 2px; font-size: 11px; color: var(--p-muted); }
 .predict-ramp { display: block; height: 8px; border-radius: 2px; }
