@@ -4112,3 +4112,14 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .predict-hint { font-size: 13px; color: var(--p-muted); margin: 0; max-width: 72ch; }
 .predict-nomap { margin: 0; padding: 24px 0; text-align: center; color: var(--p-muted); }
 
+.predict-pill { font: 600 13px var(--p-body); padding: 7px 13px; border: 1px solid var(--p-line); border-radius: 999px; background: var(--p-panel); color: var(--p-fg); cursor: pointer; }
+.predict-pill[aria-pressed="true"] { background: var(--p-accent); color: var(--p-accent-ink); border-color: var(--p-accent); }
+.predict-gl { display: flex; flex-direction: column; gap: 12px; }
+.predict-gl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--p-line); border-radius: 8px; overflow: hidden; }
+.predict-gl-item { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--p-panel); cursor: pointer; border-bottom: 1px solid var(--p-line); }
+.predict-gl-item:last-child { border-bottom: none; }
+.predict-gl-item:hover { background: color-mix(in srgb, var(--p-accent) 8%, var(--p-panel)); }
+.predict-gl-code { font: 700 13px var(--p-mono); min-width: 7ch; }
+.predict-gl-meta { flex: 1; color: var(--p-muted); font-size: 13px; }
+.predict-gl-prog { font: 600 13px var(--p-mono); color: var(--p-muted); }
+

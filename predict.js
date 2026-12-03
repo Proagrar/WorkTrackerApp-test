@@ -89,6 +89,7 @@ function ensureShell() {
         <ul class="gerk-suggestions" id="predictGerkSuggestions" hidden></ul>
       </div>
       <div class="predict-spacer"></div>
+      <button type="button" class="predict-btn" id="predictBackBtn" hidden>&larr; Seznam</button>
       <div class="predict-seg" id="predictSizeToggle">
         <button type="button" aria-pressed="true" data-size="normal">6 širok</button>
         <button type="button" aria-pressed="false" data-size="big">3 širok</button>
@@ -96,7 +97,7 @@ function ensureShell() {
       <button type="button" class="predict-btn" id="predictExportBtn" hidden>Izvoz CSV</button>
       <button type="button" class="predict-btn predict-btn--warn" id="predictResetBtn" hidden>Ponastavi GERK</button>
     </div>
-    <div id="predictBody"><p class="predict-hint">Izberi GERK zgoraj.</p></div>`;
+    <div id="predictBody"><p class="predict-hint">Nalagam…</p></div>`;
 
   els.input = els.root.querySelector('#predictGerkInput');
   els.suggestions = els.root.querySelector('#predictGerkSuggestions');
@@ -104,8 +105,16 @@ function ensureShell() {
   els.sizeToggle = els.root.querySelector('#predictSizeToggle');
   els.exportBtn = els.root.querySelector('#predictExportBtn');
   els.resetBtn = els.root.querySelector('#predictResetBtn');
+  els.backBtn = els.root.querySelector('#predictBackBtn');
 
   attachPicker();
+  els.backBtn.addEventListener('click', () => {
+    current = null;
+    els.exportBtn.hidden = true;
+    els.resetBtn.hidden = true;
+    els.backBtn.hidden = true;
+    renderGerkListView();
+  });
   els.sizeToggle.addEventListener('click', e => {
     const btn = e.target.closest('button');
     if (!btn) return;
@@ -121,7 +130,11 @@ function ensureShell() {
 
 async function showPredict() {
   ensureShell();
-  if (!gerkListPromise) gerkListPromise = loadGerkList();
+  if (!gerkListPromise) {
+    gerkListPromise = loadGerkList().then(() => { if (!current) renderGerkListView(); });
+  } else if (gerkList && !current) {
+    renderGerkListView();
+  }
 }
 window.predictOnShow = showPredict;
 
@@ -129,6 +142,37 @@ async function loadGerkList() {
   const { data, error } = await supabase.rpc('list_predict_gerks');
   if (error) { console.error('list_predict_gerks', error); gerkList = []; return; }
   gerkList = data || [];
+}
+
+// ── GERK to-do list (landing view, shown whenever no GERK is picked) ──
+let gerkFilter = 'todo';
+function renderGerkListView() {
+  if (!gerkList) return;
+  els.exportBtn.hidden = true;
+  els.resetBtn.hidden = true;
+  els.backBtn.hidden = true;
+  const isTodo = g => g.rows_total > g.rows_confirmed;
+  const todoCount = gerkList.filter(isTodo).length;
+  const doneCount = gerkList.length - todoCount;
+  const filtered = gerkList.filter(g => gerkFilter === 'todo' ? isTodo(g) : gerkFilter === 'done' ? !isTodo(g) : true);
+  const pills = [
+    ['todo', `Za obdelati (${todoCount})`],
+    ['done', `Potrjeno (${doneCount})`],
+    ['all', 'Vse'],
+  ].map(([k, t]) => `<button type="button" class="predict-pill" data-action="predict-gerk-filter" data-filter="${k}" aria-pressed="${gerkFilter === k}">${esc(t)}</button>`).join('');
+  const rows = filtered.map(g => {
+    const done = !isTodo(g);
+    return `<li class="predict-gl-item" data-action="predict-open-gerk" data-code="${esc(g.gerk_code)}">
+      <span class="predict-gl-code">${done ? '✓ ' : ''}${esc(g.gerk_code)}</span>
+      <span class="predict-gl-meta">${esc(g.farmer || '—')} · ${esc(g.country)} · ${g.segment_count} segm.</span>
+      <span class="predict-gl-prog">${g.rows_confirmed}/${g.rows_total}</span>
+    </li>`;
+  }).join('');
+  els.body.innerHTML = `
+    <div class="predict-gl">
+      <div class="predict-bar">${pills}<span class="predict-hint">${doneCount} od ${gerkList.length} GERK-ov popolnoma potrjenih</span></div>
+      <ul class="predict-gl-list">${rows || '<li class="predict-hint">Noben GERK ne ustreza temu filtru.</li>'}</ul>
+    </div>`;
 }
 
 // ── GERK picker ──────────────────────────────────────────────
@@ -164,6 +208,7 @@ async function showSuggestions(q) {
 async function selectGerk(code) {
   els.exportBtn.hidden = true;
   els.resetBtn.hidden = true;
+  els.backBtn.hidden = true;
   els.body.innerHTML = `<p class="predict-hint">Nalagam…</p>`;
   const { data, error } = await supabase.rpc('get_predict_gerk_data', { p_gerk_code: code });
   if (error) { els.body.innerHTML = `<p class="predict-hint">${esc(error.message)}</p>`; return; }
@@ -176,6 +221,7 @@ async function selectGerk(code) {
   }
   els.exportBtn.hidden = false;
   els.resetBtn.hidden = false;
+  els.backBtn.hidden = false;
   resetArmedAt = 0;
   els.resetBtn.textContent = 'Ponastavi GERK';
   renderCurrent();
@@ -580,6 +626,10 @@ async function onResetClick() {
 
 // ── Body interaction (event delegation — body is replaced via innerHTML) ─
 function onBodyClick(e) {
+  const filterBtn = e.target.closest('[data-action="predict-gerk-filter"]');
+  if (filterBtn) { gerkFilter = filterBtn.dataset.filter; renderGerkListView(); return; }
+  const openGerk = e.target.closest('[data-action="predict-open-gerk"]');
+  if (openGerk) { els.input.value = openGerk.dataset.code; selectGerk(openGerk.dataset.code); return; }
   if (!current) return;
   if (e.target.closest('input, select, label')) return; // let inputs/checkboxes handle their own events
   const mapCb = e.target.closest('[data-action="predict-map-value-confirm"]');
