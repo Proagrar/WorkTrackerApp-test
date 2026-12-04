@@ -1,6 +1,6 @@
 # Funkcionalnosti po vlogah
 
-Stanje: **v4.195** (2026-12-04)
+Stanje: **v4.196** (2026-12-05)
 
 ## Vloge
 

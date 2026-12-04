@@ -126,10 +126,9 @@
 .decl-table td.decl-readonly {
   padding: 0 10px;
   height: 32px;
-  display: flex;
-  align-items: center;
   color: var(--text-primary);
   font-weight: 500;
+  vertical-align: middle;
 }
 
 .decl-table td:first-child,
