@@ -215,6 +215,75 @@ function render(data) {
     form.addEventListener('submit', (e) => onSubmit(e, t));
     form.addEventListener('keydown', onTableKeydown);
   }
+  const table = document.querySelector('.decl-table');
+  if (table) setupFillHandle(table);
+}
+
+// ── Excel-style "fill handle": drag the little square at the bottom-right
+// corner of the active cell down through rows to copy its value into all
+// of them — the one piece of "real spreadsheet" behaviour this table was
+// still missing (Matej, 2026-12-04: compared against DataGridXL, which is
+// paid). Desktop/mouse only — hidden below the phone breakpoint, where
+// the table is a stack of per-field cards instead (see deklaracija.css).
+function setupFillHandle(table) {
+  let active = null; // the <td> currently focused (has the handle)
+
+  table.addEventListener('focusin', (e) => {
+    const cell = e.target.closest('td');
+    if (!cell?.querySelector('input, select')) return;
+    active?.classList.remove('decl-active');
+    active = cell;
+    active.classList.add('decl-active');
+  });
+
+  table.addEventListener('mousedown', (e) => {
+    if (!active || e.target.closest('td') !== active) return;
+    const rect = active.getBoundingClientRect();
+    const onHandle = e.clientX > rect.right - 10 && e.clientY > rect.bottom - 10;
+    if (!onHandle) return;
+    e.preventDefault();
+
+    const startRow = active.closest('tr');
+    const tbody = table.querySelector('tbody');
+    const rows = Array.from(tbody.children);
+    const colIndex = Array.from(startRow.children).indexOf(active);
+    const startIdx = rows.indexOf(startRow);
+    const sourceField = active.querySelector('input, select');
+    const value = sourceField.value;
+
+    const rowAt = (clientX, clientY) => {
+      const row = document.elementFromPoint(clientX, clientY)?.closest('tr');
+      return row && row.parentElement === tbody ? rows.indexOf(row) : null;
+    };
+
+    const highlight = (endIdx) => {
+      const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+      table.querySelectorAll('.decl-fill-target').forEach((el) => el.classList.remove('decl-fill-target'));
+      for (let i = lo; i <= hi; i++) {
+        if (i === startIdx) continue;
+        rows[i].children[colIndex]?.classList.add('decl-fill-target');
+      }
+    };
+
+    const onMove = (ev) => {
+      const idx = rowAt(ev.clientX, ev.clientY);
+      if (idx != null) highlight(idx);
+    };
+    const onUp = (ev) => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      table.querySelectorAll('.decl-fill-target').forEach((el) => el.classList.remove('decl-fill-target'));
+      const endIdx = rowAt(ev.clientX, ev.clientY) ?? startIdx;
+      const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+      for (let i = lo; i <= hi; i++) {
+        if (i === startIdx) continue;
+        const field = rows[i].children[colIndex]?.querySelector('input, select');
+        if (field) field.value = value;
+      }
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
 }
 
 // Spreadsheet-like Enter-to-advance: moves focus to the same column one

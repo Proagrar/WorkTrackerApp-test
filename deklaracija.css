@@ -107,6 +107,33 @@
   background: var(--surface);
 }
 
+/* ---- Excel-style fill handle: a small square at the bottom-right corner
+   of the active (last-focused) cell, drag it down to copy that cell's
+   value into the rows you drag across (see setupFillHandle in
+   deklaracija.js). Desktop/mouse only — see the phone breakpoint below. ---- */
+.decl-table td.decl-active {
+  position: relative;
+  box-shadow: inset 0 0 0 2px var(--blue-800);
+  z-index: 1;
+}
+
+.decl-table td.decl-active::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+  background: var(--blue-800);
+  border: 1px solid var(--surface);
+  cursor: crosshair;
+  z-index: 2;
+}
+
+.decl-table td.decl-fill-target {
+  background: color-mix(in srgb, var(--blue-800) 12%, var(--surface));
+}
+
 /* ---- Phone: the table collapses to one block "card" per row — each
    cell keeps its column label (via data-label, printed through ::before)
    since the <thead> is hidden here. ---- */
@@ -163,6 +190,14 @@
     padding-bottom: 8px;
     margin-bottom: 4px;
     border-bottom: 1px solid var(--border-light);
+  }
+
+  .decl-table td.decl-active {
+    box-shadow: none;
+  }
+
+  .decl-table td.decl-active::after {
+    content: none;
   }
 }
 
