@@ -96,7 +96,7 @@ function getColumns(t, year, fieldType) {
   const greenCover = { key: 'green_cover', label: t.greenCover, type: 'bool' };
   const organic = [
     { key: 'organic_fertilizer_used', label: t.organicUsed, type: 'bool' },
-    { key: 'organic_fertilizer_type', label: t.organicType, type: 'text' },
+    { key: 'organic_fertilizer_type', label: t.organicType, type: 'combo', optionsKey: 'fertilizer_type_options' },
     { key: 'organic_fertilizer_amount', label: t.organicAmount, type: 'number' },
     { key: 'organic_fertilizer_unit', label: t.organicUnit, type: 'unit' },
   ];
@@ -106,8 +106,8 @@ function getColumns(t, year, fieldType) {
     return [
       ...readOnly,
       greenCover,
-      { key: 'crop_current', label: t.cropPerm, type: 'text' },
-      { key: 'variety', label: t.variety, type: 'text' },
+      { key: 'crop_current', label: t.cropPerm, type: 'combo', optionsKey: 'crop_options' },
+      { key: 'variety', label: t.variety, type: 'combo', optionsKey: 'variety_options' },
       { key: 'expected_yield_t_per_ha', label: t.expectedYield(year + 1), type: 'number' },
       ...organic,
       regenerative,
@@ -116,8 +116,8 @@ function getColumns(t, year, fieldType) {
   return [
     ...readOnly,
     greenCover,
-    { key: 'crop_current', label: t.cropCurrent(year), type: 'text' },
-    { key: 'crop_next', label: t.cropNext(year), type: 'text' },
+    { key: 'crop_current', label: t.cropCurrent(year), type: 'combo', optionsKey: 'crop_options' },
+    { key: 'crop_next', label: t.cropNext(year), type: 'combo', optionsKey: 'crop_options' },
     { key: 'straw_stays', label: t.strawStays, type: 'bool' },
     { key: 'expected_yield_t_per_ha', label: t.expectedYield(year + 1), type: 'number' },
     ...organic,
@@ -150,6 +150,17 @@ function readOnlyValue(col, f) {
   return '';
 }
 
+// Type-to-filter suggestions (like the admin's own GERK search), not a
+// closed <select> — a crop/variety/fertilizer not yet in the list can
+// still be typed freely, it just won't show a suggestion.
+function comboInputHtml(col, value) {
+  return `
+    <span class="decl-combo-wrap">
+      <input class="field-input decl-combo-input" data-key="${col.key}" data-options="${col.optionsKey}" type="text" autocomplete="off" value="${escapeHtml(value)}" />
+      <ul class="decl-combo-list" hidden></ul>
+    </span>`;
+}
+
 function cellHtml(col, f, t) {
   if (!col.type) {
     const value = readOnlyValue(col, f);
@@ -159,6 +170,7 @@ function cellHtml(col, f, t) {
   let input;
   if (col.type === 'bool') input = yesNoSelect(col.key, value, t);
   else if (col.type === 'unit') input = unitSelect(col.key, value, t);
+  else if (col.type === 'combo') input = comboInputHtml(col, value);
   else if (col.type === 'number') input = `<input class="field-input" data-key="${col.key}" type="number" step="0.01" min="0" inputmode="decimal" value="${value ?? ''}" />`;
   else input = `<input class="field-input" data-key="${col.key}" type="text" value="${escapeHtml(value)}" />`;
   return `<td data-label="${escapeHtml(col.label)}">${input}</td>`;
@@ -216,7 +228,10 @@ function render(data) {
     form.addEventListener('keydown', onTableKeydown);
   }
   const table = document.querySelector('.decl-table');
-  if (table) setupFillHandle(table);
+  if (table) {
+    setupFillHandle(table);
+    setupComboInputs(table, data);
+  }
 }
 
 // ── Excel-style "fill handle": drag the little square at the bottom-right
@@ -302,6 +317,45 @@ function onTableKeydown(e) {
   const nextField = nextRow.children[cellIndex]?.querySelector('input, select');
   nextField?.focus();
   if (nextField?.tagName === 'INPUT') nextField.select();
+}
+
+// Type-to-filter suggestions for Kultura/Sorta/Tip gnojila — same idea as
+// the admin's own GERK search (attachGerkAutocomplete in app.js), reimplemented
+// here since this page has no shared code with app.js. Free text is still
+// accepted; the list is a shortcut, not a lock (fert_crop/fert_organic_fertilizer
+// are the admin's own master lists — see get_field_declaration_form; "Sorta"
+// has no master list anywhere, so its options are just what other customers
+// have already typed).
+function setupComboInputs(table, data) {
+  const optionLists = {
+    crop_options: Array.isArray(data.crop_options) ? data.crop_options : [],
+    fertilizer_type_options: Array.isArray(data.fertilizer_type_options) ? data.fertilizer_type_options : [],
+    variety_options: Array.isArray(data.variety_options) ? data.variety_options : [],
+  };
+
+  table.querySelectorAll('.decl-combo-input').forEach((input) => {
+    const options = optionLists[input.dataset.options] || [];
+    const list = input.nextElementSibling;
+    if (!options.length || !list) return;
+
+    const showMatches = () => {
+      const q = input.value.trim().toLowerCase();
+      const matches = (q ? options.filter((o) => o.toLowerCase().includes(q)) : options).slice(0, 30);
+      if (!matches.length) { list.hidden = true; return; }
+      list.innerHTML = matches.map((v) => `<li class="decl-combo-item">${escapeHtml(v)}</li>`).join('');
+      list.hidden = false;
+    };
+
+    input.addEventListener('input', showMatches);
+    input.addEventListener('focus', showMatches);
+    input.addEventListener('blur', () => setTimeout(() => { list.hidden = true; }, 150));
+    list.addEventListener('mousedown', (e) => {
+      const item = e.target.closest('.decl-combo-item');
+      if (!item) return;
+      input.value = item.textContent;
+      list.hidden = true;
+    });
+  });
 }
 
 async function onSubmit(e, t) {

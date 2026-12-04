@@ -59,43 +59,75 @@
 .decl-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: .875rem;
-}
-
-.decl-table th,
-.decl-table td {
-  padding: 10px 12px;
-  text-align: left;
-  white-space: nowrap;
-  border-bottom: 1px solid var(--border-light);
+  font-size: .8125rem;
 }
 
 .decl-table th {
+  padding: 8px 10px;
+  text-align: left;
+  white-space: normal;
   font-weight: 600;
   color: var(--text-secondary);
-  font-size: .8125rem;
-  white-space: normal;
+  font-size: .75rem;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border-light);
 }
+
+.decl-table th:last-child { border-right: none; }
+
+/* Grid-of-cells look: each td is a square-ish cell with its own border on
+   every side (not just a bottom rule), and its input/select fills it edge
+   to edge with no padding/radius/border of its own — the td's own border
+   becomes the cell's visible border, same as a spreadsheet. */
+.decl-table td {
+  padding: 0;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-light);
+  border-right: 1px solid var(--border-light);
+}
+
+.decl-table td:last-child { border-right: none; }
 
 .decl-table tbody tr:last-child td { border-bottom: none; }
 
-.decl-table .field-select {
-  min-width: 90px;
+.decl-table td .field-input,
+.decl-table td .field-select {
+  display: block;
+  width: 100%;
+  height: 32px;
+  min-width: 84px;
+  padding: 0 8px;
+  font-size: .8125rem;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
 }
 
-.decl-table input.field-input[type="text"] {
-  min-width: 140px;
+.decl-table td .field-input:focus,
+.decl-table td .field-select:focus {
+  outline: none;
+  box-shadow: none;
 }
 
-.decl-table input.field-input[type="number"] {
-  min-width: 90px;
-}
+.decl-table td .field-select { background-position: right 8px center; padding-right: 26px; }
+
+.decl-table td input.field-input[type="text"],
+.decl-table .decl-combo-wrap { min-width: 130px; }
+
+.decl-table .decl-combo-wrap { position: relative; display: block; }
 
 /* The 3 read-only columns (GERK/ARKOD, površina, ime) come from our own
    records, not something the customer fills in — plain text, no input
-   chrome. First one also pins to the left (position: sticky) so you don't
-   lose track of which row you're on once you scroll right past it. */
-.decl-readonly {
+   chrome, so they keep their own padding instead of the 0 above. First
+   one also pins to the left (position: sticky) so you don't lose track
+   of which row you're on once you scroll right past it. */
+.decl-table td.decl-readonly {
+  padding: 0 10px;
+  height: 32px;
+  display: flex;
+  align-items: center;
   color: var(--text-primary);
   font-weight: 500;
 }
@@ -106,6 +138,33 @@
   left: 0;
   background: var(--surface);
 }
+
+/* Type-to-filter suggestion list for Kultura/Sorta/Tip gnojila. */
+.decl-combo-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  min-width: 100%;
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 2px 0 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  font-size: .8125rem;
+  white-space: nowrap;
+}
+
+.decl-combo-item {
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.decl-combo-item:hover { background: var(--background); }
 
 /* ---- Excel-style fill handle: a small square at the bottom-right corner
    of the active (last-focused) cell, drag it down to copy that cell's
@@ -159,6 +218,7 @@
     gap: 12px;
     white-space: normal;
     border-bottom: none;
+    border-right: none;
     padding: 6px 0;
   }
 
@@ -170,11 +230,28 @@
     flex-shrink: 0;
   }
 
-  .decl-table .field-input,
-  .decl-table .field-select {
+  /* Back to comfortable touch sizing — the dense/flush grid look above is
+     desktop-only (see the default rules); fingers need real tap targets. */
+  .decl-table td .field-input,
+  .decl-table td .field-select {
     max-width: 55%;
     min-width: 0;
+    width: auto;
+    height: 40px;
+    padding: 0 10px;
+    font-size: 1rem;
+    background-color: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: var(--radius-sm);
   }
+
+  .decl-table td .field-select {
+    padding-right: 36px;
+    background-position: right 10px center;
+  }
+
+  .decl-table .decl-combo-wrap { max-width: 55%; }
+  .decl-table .decl-combo-wrap .field-input { max-width: none; width: 100%; }
 
   .decl-table td:first-child,
   .decl-table th:first-child {
@@ -182,6 +259,8 @@
   }
 
   .decl-table td.decl-readonly {
+    height: auto;
+    padding: 0;
     font-weight: 600;
   }
 
