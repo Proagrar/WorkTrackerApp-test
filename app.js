@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.188';
+const APP_VERSION = 'v4.190';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -2663,6 +2663,41 @@ async function showWoDetailMap(workOrder) {
   updateGerkMapLinksFromShapes();
   updateMapCompletedVisibility();
   woDetailMap.classList.toggle('wo-map-labels-hidden', map.getZoom() < WO_MAP_LABEL_MIN_ZOOM);
+
+  // A GERK with neither an official boundary nor an imported zone is
+  // either genuinely absent from the registry archive, or just added
+  // today and not yet picked up by the 06:00 refresh job — try an
+  // on-demand lookup (gerk-lookup-on-demand) rather than making the
+  // admin wait until tomorrow. SI only (see that function); best-effort,
+  // fire-and-forget from the caller's point of view, one retry per code
+  // per page session so a genuinely-missing GERK doesn't get re-queried
+  // on every map reload.
+  const workOrderDrzava = /hrva|croat/i.test(workOrder.customers?.country || '') ? 'HR' : 'SI';
+  if (isAdminView() && workOrderDrzava === 'SI') triggerOnDemandGerkLookup(workOrder, gerkCodes);
+}
+
+const gerkOnDemandTried = new Set();
+async function triggerOnDemandGerkLookup(workOrder, gerkCodes) {
+  const missing = [];
+  for (const full of gerkCodes) {
+    const entry = woMapLayersByCode.get(full);
+    if (entry?.shapes?.length || entry?.zoneLayers?.length) continue;
+    for (const sub of full.split('+').map(s => s.trim())) {
+      if (!/^[0-9]+$/.test(sub) || gerkOnDemandTried.has(sub)) continue;
+      missing.push(sub);
+    }
+  }
+  if (!missing.length) return;
+  missing.forEach(c => gerkOnDemandTried.add(c));
+  let anyFound = false;
+  for (const code of missing) {
+    try {
+      const { data, error } = await supabase.functions.invoke('gerk-lookup-on-demand', { body: { gerk_code: code, drzava: 'SI' } });
+      if (!error && data?.found) anyFound = true;
+      else if (error) console.warn('gerk-lookup-on-demand', code, error);
+    } catch (e) { console.warn('gerk-lookup-on-demand', code, e); }
+  }
+  if (anyFound && currentDetailWorkOrder?.id === workOrder.id) await showWoDetailMap(workOrder);
 }
 
 // "Skrij izvedene" (Matej, 2026-11-13) — removes a completed GERK's shapes/
@@ -3542,13 +3577,12 @@ const WLG_SEL_ICON_CLOSE = `<svg width="16" height="16" viewBox="0 0 20 20" fill
 const WLG_SEL_ICON_TRASH = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 6h12M8 6V4.5A1.5 1.5 0 0 1 9.5 3h1A1.5 1.5 0 0 1 12 4.5V6m-6 0v9a1.5 1.5 0 0 0 1.5 1.5h5A1.5 1.5 0 0 0 14 15V6M7.5 9v4M12.5 9v4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const WLG_SEL_ICON_DOWNLOAD = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M4 14v1.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const WLG_SEL_ICON_ZIP = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M10 4v2m0 2v2m0 2v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+const WLG_SEL_ICON_KML = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3 4 6.5v7L10 17l6-3.5v-7L10 3Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M10 3v14M4 6.5l6 3.5 6-3.5" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
 
-// KML export (exportSelectedGerksToKml) intentionally not wired into this
-// bar for now — not needed currently, kept in code (not deleted) in case
-// it's wanted back.
 const GERK_SELECTION_ACTIONS = [
   { id: 'export',     label: 'Izvozi',      tooltip: 'Izvozi izbrane GERKE v Excel',                 icon: WLG_SEL_ICON_DOWNLOAD, variant: 'default', onClick: exportSelectedGerksToExcel },
   { id: 'export-shp', label: 'ZIP',          tooltip: 'Izvozi meje izbranih GERKOV (shapefile/NextFarm) — cona vzorčenja, če obstaja, sicer uradna meja GERK-a', icon: WLG_SEL_ICON_ZIP, variant: 'default', onClick: exportSelectedGerksToShapefile },
+  { id: 'export-kml', label: 'Export v OneSoil', tooltip: 'Izvozi meje izbranih GERKOV v KML, za ročni uvoz in segmentacijo v OneSoil', icon: WLG_SEL_ICON_KML, variant: 'default', onClick: exportSelectedGerksToKml },
   { id: 'delete',     label: 'Briši',       tooltip: 'Izbriši izbrane GERKE iz naloga',              icon: WLG_SEL_ICON_TRASH,    variant: 'danger',  onClick: bulkDeleteSelectedGerks },
 ];
 
