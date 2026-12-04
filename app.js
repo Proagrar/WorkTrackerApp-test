@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.187';
+const APP_VERSION = 'v4.188';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -6902,13 +6902,16 @@ const WO_LAB_TEMPLATE_COLUMNS = {
   },
 };
 
+// No country filter on the selected orders — country/tip here only pick
+// which of the 4 templates (column headers) to use. customers.country is
+// too inconsistently filled in to safely gate inclusion on (Matej,
+// 2026-12-04: "Ker so podatki pomanjkljivi, tako preverjanje odstrani") —
+// which orders to include is already decided by what the admin selected
+// in the list, not re-derived here.
 function updateWoLabTemplateHint() {
-  const country = woLabTemplateCountry.value;
-  const orders = workOrders.filter(wo => selectedWorkOrderIds.has(wo.id) && (wo.customers?.country || 'Slovenija') === country);
+  const orders = workOrders.filter(wo => selectedWorkOrderIds.has(wo.id));
   const gerkCount = new Set(orders.flatMap(wo => (wo.delovni_nalogi_gerki || []).map(g => g.gerk_code))).size;
-  woLabTemplateHint.textContent = orders.length
-    ? `${gerkCount} ${gerkCount === 1 ? 'GERK' : 'GERK-ov'} iz ${orders.length} ${orders.length === 1 ? 'izbranega naloga' : 'izbranih nalogov'} ustreza državi "${country}".`
-    : `Noben izbran nalog nima stranke iz "${country}" — preveri izbiro ali izbrane naloge.`;
+  woLabTemplateHint.textContent = `${gerkCount} ${gerkCount === 1 ? 'GERK' : 'GERK-ov'} iz ${orders.length} ${orders.length === 1 ? 'izbranega naloga' : 'izbranih nalogov'}.`;
 }
 
 function openWoLabTemplateModal() {
@@ -6930,8 +6933,8 @@ woLabTemplateType.addEventListener('change', updateWoLabTemplateHint);
 async function confirmWoLabTemplateExport() {
   const country = woLabTemplateCountry.value;
   const type = woLabTemplateType.value;
-  const orders = workOrders.filter(wo => selectedWorkOrderIds.has(wo.id) && (wo.customers?.country || 'Slovenija') === country);
-  if (!orders.length) { alert(`Noben izbran nalog nima stranke iz "${country}".`); return; }
+  const orders = workOrders.filter(wo => selectedWorkOrderIds.has(wo.id));
+  if (!orders.length) { alert('Ni izbranih nalogov.'); return; }
 
   // One row per GERK, not per order/segment (the real templates list each
   // field once) — deduped by code, keeping the first one seen. workOrders
