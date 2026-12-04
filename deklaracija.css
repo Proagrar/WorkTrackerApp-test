@@ -9,7 +9,7 @@
 }
 
 .decl-wrap {
-  max-width: 720px;
+  max-width: 1100px;
   margin: 0 auto;
 }
 
@@ -43,39 +43,120 @@
   color: var(--text-secondary);
 }
 
-.field-card {
+/* ---- Desktop/tablet: a real table, "Excel look" — one row per GERK,
+   one column per attribute. Horizontal scroll (own wrapper, not the page)
+   once there are more columns than fit; the GERK column stays pinned on
+   the left via position: sticky so you never lose track of which row
+   you're on while scrolled right. ---- */
+.decl-table-wrap {
   background: var(--surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
-  padding: 20px;
+  overflow-x: auto;
   margin-bottom: 16px;
 }
 
-.field-card-header {
-  font-weight: 600;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-light);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
+.decl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .875rem;
 }
 
-.field-card-header .gerk-meta {
-  font-weight: 400;
+.decl-table th,
+.decl-table td {
+  padding: 10px 12px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.decl-table th {
+  font-weight: 600;
+  color: var(--text-secondary);
   font-size: .8125rem;
+  white-space: normal;
+}
+
+.decl-table tbody tr:last-child td { border-bottom: none; }
+
+.decl-table .field-input,
+.decl-table .field-select {
+  min-width: 90px;
+}
+
+.decl-table td:nth-child(2) .field-input,
+.decl-table td:nth-child(3) .field-input,
+.decl-table td:nth-child(8) .field-input {
+  min-width: 140px;
+}
+
+.decl-gerk-cell {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.decl-gerk-name { font-weight: 600; white-space: normal; }
+
+.decl-gerk-meta {
+  font-size: .75rem;
   color: var(--text-secondary);
 }
 
-.field-card-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px 16px;
-}
+/* ---- Phone: the table collapses to one block "card" per row — each
+   cell keeps its column label (via data-label, printed through ::before)
+   since the <thead> is hidden here. ---- */
+@media (max-width: 720px) {
+  .decl-table-wrap { overflow-x: visible; }
 
-@media (max-width: 480px) {
-  .field-card-grid { grid-template-columns: 1fr; }
+  .decl-table thead { display: none; }
+
+  .decl-table, .decl-table tbody, .decl-table tr, .decl-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .decl-table tr {
+    padding: 14px 16px;
+    border-bottom: 8px solid var(--background);
+  }
+
+  .decl-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    white-space: normal;
+    border-bottom: none;
+    padding: 6px 0;
+  }
+
+  .decl-table td::before {
+    content: attr(data-label);
+    font-size: .8125rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .decl-table .field-input,
+  .decl-table .field-select {
+    max-width: 55%;
+    min-width: 0;
+  }
+
+  .decl-gerk-cell {
+    position: static;
+    display: block;
+    padding-bottom: 8px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--border-light);
+  }
+
+  .decl-gerk-cell::before { content: none; }
 }
 
 .decl-submit-bar {

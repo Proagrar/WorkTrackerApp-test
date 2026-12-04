@@ -1,6 +1,6 @@
 # Funkcionalnosti po vlogah
 
-Stanje: **v4.191** (2026-12-04)
+Stanje: **v4.192** (2026-12-04)
 
 ## Vloge
 
@@ -12,7 +12,7 @@ Aplikacija pozna tri vloge uporabnikov. Vsaka višja vloga ima tudi vse funkcion
 | **Vodja organizacije** | `supervisor` | Vse naloge, evidenco dela vseh operaterjev v svoji organizaciji |
 | **Administrator** | `admin` | Vse — plus ustvarjanje in urejanje nalogov, strank in uporabnikov |
 
-Poleg tega obstaja še **stranka brez računa**, ki prek povezave izpolni deklaracijo posevkov.
+Poleg tega obstaja še **stranka brez računa**, ki prek povezave izpolni deklaracijo posevkov — tabelarični vnos (ena vrstica na GERK, Excel-podoben), na telefonu se vsaka vrstica prikaže kot svoja kartica.
 
 Samoregistracija ni mogoča — račune ustvari samo administrator (od v3.7).
 

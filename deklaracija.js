@@ -74,57 +74,43 @@ function yesNoSelect(key, value, t) {
     </select>`;
 }
 
-function fieldCardHtml(f, year, t) {
+// data-label on every <td> drives the mobile stacked layout (see
+// deklaracija.css) — table collapses to one block-row per field there,
+// each cell showing its own column label via a ::before reading it.
+function fieldRowHtml(f, year, t) {
   const meta = [f.cadastre_id, f.area_ha != null ? `${f.area_ha} ha` : null].filter(Boolean).join(' · ');
   return `
-    <div class="field-card" data-field-id="${f.field_id}">
-      <div class="field-card-header">
-        <span>${escapeHtml(f.name)}</span>
-        <span class="gerk-meta">${escapeHtml(meta)}</span>
-      </div>
-      <div class="field-card-grid">
-        <div class="field">
-          <label class="field-label">${t.cropCurrent(year)}</label>
-          <input class="field-input" data-key="crop_current" type="text" value="${escapeHtml(f.crop_current)}" />
-        </div>
-        <div class="field">
-          <label class="field-label">${t.cropNext(year)}</label>
-          <input class="field-input" data-key="crop_next" type="text" value="${escapeHtml(f.crop_next)}" />
-        </div>
-        <div class="field">
-          <label class="field-label">${t.greenCover}</label>
-          ${yesNoSelect('green_cover', f.green_cover, t)}
-        </div>
-        <div class="field">
-          <label class="field-label">${t.strawStays}</label>
-          ${yesNoSelect('straw_stays', f.straw_stays, t)}
-        </div>
-        <div class="field">
-          <label class="field-label">${t.expectedYield}</label>
-          <input class="field-input" data-key="expected_yield_t_per_ha" type="number" step="0.01" min="0" value="${f.expected_yield_t_per_ha ?? ''}" />
-        </div>
-        <div class="field">
-          <label class="field-label">${t.organicFertilizerUsed}</label>
-          ${yesNoSelect('organic_fertilizer_used', f.organic_fertilizer_used, t)}
-        </div>
-        <div class="field">
-          <label class="field-label">${t.organicFertilizerType}</label>
-          <input class="field-input" data-key="organic_fertilizer_type" type="text" value="${escapeHtml(f.organic_fertilizer_type)}" />
-        </div>
-        <div class="field">
-          <label class="field-label">${t.organicFertilizerAmount}</label>
-          <input class="field-input" data-key="organic_fertilizer_amount" type="number" step="0.01" min="0" value="${f.organic_fertilizer_amount ?? ''}" />
-        </div>
-        <div class="field">
-          <label class="field-label">${t.organicFertilizerUnit}</label>
-          <select class="field-select" data-key="organic_fertilizer_unit">
-            <option value="">${t.dash}</option>
-            <option value="t/ha" ${f.organic_fertilizer_unit === 't/ha' ? 'selected' : ''}>t/ha</option>
-            <option value="m3/ha" ${f.organic_fertilizer_unit === 'm3/ha' ? 'selected' : ''}>m3/ha</option>
-          </select>
-        </div>
-      </div>
-    </div>`;
+    <tr class="decl-row" data-field-id="${f.field_id}">
+      <td data-label="GERK" class="decl-gerk-cell">
+        <span class="decl-gerk-name">${escapeHtml(f.name)}</span>
+        <span class="decl-gerk-meta">${escapeHtml(meta)}</span>
+      </td>
+      <td data-label="${escapeHtml(t.cropCurrent(year))}">
+        <input class="field-input" data-key="crop_current" type="text" value="${escapeHtml(f.crop_current)}" />
+      </td>
+      <td data-label="${escapeHtml(t.cropNext(year))}">
+        <input class="field-input" data-key="crop_next" type="text" value="${escapeHtml(f.crop_next)}" />
+      </td>
+      <td data-label="${t.greenCover}">${yesNoSelect('green_cover', f.green_cover, t)}</td>
+      <td data-label="${t.strawStays}">${yesNoSelect('straw_stays', f.straw_stays, t)}</td>
+      <td data-label="${t.expectedYield}">
+        <input class="field-input" data-key="expected_yield_t_per_ha" type="number" step="0.01" min="0" inputmode="decimal" value="${f.expected_yield_t_per_ha ?? ''}" />
+      </td>
+      <td data-label="${t.organicFertilizerUsed}">${yesNoSelect('organic_fertilizer_used', f.organic_fertilizer_used, t)}</td>
+      <td data-label="${t.organicFertilizerType}">
+        <input class="field-input" data-key="organic_fertilizer_type" type="text" value="${escapeHtml(f.organic_fertilizer_type)}" />
+      </td>
+      <td data-label="${t.organicFertilizerAmount}">
+        <input class="field-input" data-key="organic_fertilizer_amount" type="number" step="0.01" min="0" inputmode="decimal" value="${f.organic_fertilizer_amount ?? ''}" />
+      </td>
+      <td data-label="${t.organicFertilizerUnit}">
+        <select class="field-select" data-key="organic_fertilizer_unit">
+          <option value="">${t.dash}</option>
+          <option value="t/ha" ${f.organic_fertilizer_unit === 't/ha' ? 'selected' : ''}>t/ha</option>
+          <option value="m3/ha" ${f.organic_fertilizer_unit === 'm3/ha' ? 'selected' : ''}>m3/ha</option>
+        </select>
+      </td>
+    </tr>`;
 }
 
 function render(data) {
@@ -135,7 +121,27 @@ function render(data) {
   const body = data.fields.length
     ? `
       <form id="declForm">
-        ${data.fields.map((f) => fieldCardHtml(f, data.year, t)).join('')}
+        <div class="decl-table-wrap">
+          <table class="decl-table">
+            <thead>
+              <tr>
+                <th>GERK</th>
+                <th>${t.cropCurrent(data.year)}</th>
+                <th>${t.cropNext(data.year)}</th>
+                <th>${t.greenCover}</th>
+                <th>${t.strawStays}</th>
+                <th>${t.expectedYield}</th>
+                <th>${t.organicFertilizerUsed}</th>
+                <th>${t.organicFertilizerType}</th>
+                <th>${t.organicFertilizerAmount}</th>
+                <th>${t.organicFertilizerUnit}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${data.fields.map((f) => fieldRowHtml(f, data.year, t)).join('')}
+            </tbody>
+          </table>
+        </div>
         <div class="decl-submit-bar">
           <button type="submit" class="btn btn-primary btn-block" id="submitBtn">
             <span class="btn-label">${t.submit}</span>
@@ -155,7 +161,28 @@ function render(data) {
     ${body}`;
 
   const form = document.getElementById('declForm');
-  if (form) form.addEventListener('submit', (e) => onSubmit(e, t));
+  if (form) {
+    form.addEventListener('submit', (e) => onSubmit(e, t));
+    form.addEventListener('keydown', onTableKeydown);
+  }
+}
+
+// Spreadsheet-like Enter-to-advance: moves focus to the same column one
+// row down (not just "next focusable", so it actually follows the grid
+// instead of jumping across a <select> in between). Falls through to the
+// browser default (click/submit) on the very last row.
+function onTableKeydown(e) {
+  if (e.key !== 'Enter' || e.target.tagName === 'SELECT') return;
+  const cell = e.target.closest('td');
+  const row = e.target.closest('tr');
+  if (!cell || !row) return;
+  const cellIndex = Array.from(row.children).indexOf(cell);
+  const nextRow = row.nextElementSibling;
+  if (!nextRow) return;
+  e.preventDefault();
+  const nextField = nextRow.children[cellIndex]?.querySelector('input, select');
+  nextField?.focus();
+  if (nextField?.tagName === 'INPUT') nextField.select();
 }
 
 async function onSubmit(e, t) {
@@ -172,10 +199,10 @@ async function onSubmit(e, t) {
   const toBool = (v) => (v === '' ? null : v === 'true');
   const toNum = (v) => (v === '' ? null : Number(v));
 
-  const declarations = Array.from(document.querySelectorAll('.field-card')).map((card) => {
-    const get = (key) => card.querySelector(`[data-key="${key}"]`).value;
+  const declarations = Array.from(document.querySelectorAll('.decl-row')).map((row) => {
+    const get = (key) => row.querySelector(`[data-key="${key}"]`).value;
     return {
-      field_id: card.dataset.fieldId,
+      field_id: row.dataset.fieldId,
       crop_current: get('crop_current') || null,
       crop_next: get('crop_next') || null,
       green_cover: toBool(get('green_cover')),
