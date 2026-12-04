@@ -5,6 +5,11 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const LOGO_URL = 'https://proagrar.si/assets/img/Proagrar_LOGO2026-14.png';
 
+// Column wording mirrors the real "Tabela kulture" Excel templates in
+// LabResults/ verbatim (same 4 variants the admin's own Tabela kulture
+// export uses — WO_LAB_TEMPLATE_COLUMNS in app.js) so a customer's
+// web-submitted declaration lines up 1:1 with that official document,
+// just friendlier to fill in (Da/Ne as a dropdown, not typed text).
 const LABELS = {
   sl: {
     title: 'Napoved kultur',
@@ -16,15 +21,21 @@ const LABELS = {
     yes: 'Da',
     no: 'Ne',
     dash: '—',
-    greenCover: 'Zelena gnojidba',
+    gerk: 'GERK',
+    area: 'Površina (ha)',
+    name: 'Ime polja',
+    greenCover: 'Ozelenitev',
     strawStays: 'Slama ostane na polju',
-    expectedYield: 'Pričakovan pridelek (t/ha)',
-    organicFertilizerUsed: 'Organsko gnojilo',
-    organicFertilizerType: 'Tip gnojila',
-    organicFertilizerAmount: 'Količina',
-    organicFertilizerUnit: 'Enota',
+    expectedYield: (y) => `Pričakovan pridelek ${y} (t/ha)`,
+    organicUsed: 'Organsko gnojilo',
+    organicType: 'Tip gnojila',
+    organicAmount: 'Količina gnojila',
+    organicUnit: 'Enota',
+    regenerative: 'Regenerativne prakse v prihodnje',
     cropCurrent: (y) => `Kultura ${y}`,
     cropNext: (y) => `Kultura ${y + 1}`,
+    cropPerm: 'Kultura (vinograd, sadovnjak)',
+    variety: 'Sorta',
   },
   hr: {
     title: 'Prijava kultura',
@@ -36,15 +47,21 @@ const LABELS = {
     yes: 'Da',
     no: 'Ne',
     dash: '—',
+    gerk: 'ARKOD',
+    area: 'Površina (ha)',
+    name: 'Ime arkoda',
     greenCover: 'Zelena gnojidba',
-    strawStays: 'Slama ostaje na polju',
-    expectedYield: 'Očekivani prinos (t/ha)',
-    organicFertilizerUsed: 'Organsko gnojivo',
-    organicFertilizerType: 'Tip gnojiva',
-    organicFertilizerAmount: 'Količina',
-    organicFertilizerUnit: 'Jedinica',
+    strawStays: 'Slama sa polja',
+    expectedYield: (y) => `Planirani prinos ${y} (t)`,
+    organicUsed: 'Organsko gnojivo',
+    organicType: 'Tip gnojiva',
+    organicAmount: 'Količina gnojiva',
+    organicUnit: 'Jedinica',
+    regenerative: 'Regenerativne prakse u budućnosti',
     cropCurrent: (y) => `Kultura ${y}`,
     cropNext: (y) => `Kultura ${y + 1}`,
+    cropPerm: 'Kultura (voćnjak, vinograd)',
+    variety: 'Sorta',
   },
 };
 
@@ -65,6 +82,49 @@ function renderInvalidLink() {
     </div>`;
 }
 
+// One column list per field_type ("polje" vs "trajni_nasad" — same split
+// as the Tabela kulture export, see customer_links.field_type / the
+// Vrsta kulture picker next to "Ustvari povezavo"). The 3 read-only
+// columns (our own records) always come first, then the editable ones —
+// order matches the real templates exactly.
+function getColumns(t, year, fieldType) {
+  const readOnly = [
+    { key: 'gerk', label: t.gerk },
+    { key: 'area', label: t.area },
+    { key: 'name', label: t.name },
+  ];
+  const greenCover = { key: 'green_cover', label: t.greenCover, type: 'bool' };
+  const organic = [
+    { key: 'organic_fertilizer_used', label: t.organicUsed, type: 'bool' },
+    { key: 'organic_fertilizer_type', label: t.organicType, type: 'text' },
+    { key: 'organic_fertilizer_amount', label: t.organicAmount, type: 'number' },
+    { key: 'organic_fertilizer_unit', label: t.organicUnit, type: 'unit' },
+  ];
+  const regenerative = { key: 'regenerative_practices', label: t.regenerative, type: 'bool' };
+
+  if (fieldType === 'trajni_nasad') {
+    return [
+      ...readOnly,
+      greenCover,
+      { key: 'crop_current', label: t.cropPerm, type: 'text' },
+      { key: 'variety', label: t.variety, type: 'text' },
+      { key: 'expected_yield_t_per_ha', label: t.expectedYield(year + 1), type: 'number' },
+      ...organic,
+      regenerative,
+    ];
+  }
+  return [
+    ...readOnly,
+    greenCover,
+    { key: 'crop_current', label: t.cropCurrent(year), type: 'text' },
+    { key: 'crop_next', label: t.cropNext(year), type: 'text' },
+    { key: 'straw_stays', label: t.strawStays, type: 'bool' },
+    { key: 'expected_yield_t_per_ha', label: t.expectedYield(year + 1), type: 'number' },
+    ...organic,
+    regenerative,
+  ];
+}
+
 function yesNoSelect(key, value, t) {
   return `
     <select class="field-select" data-key="${key}">
@@ -74,47 +134,48 @@ function yesNoSelect(key, value, t) {
     </select>`;
 }
 
+function unitSelect(key, value, t) {
+  return `
+    <select class="field-select" data-key="${key}">
+      <option value="">${t.dash}</option>
+      <option value="t/ha" ${value === 't/ha' ? 'selected' : ''}>t/ha</option>
+      <option value="m3/ha" ${value === 'm3/ha' ? 'selected' : ''}>m3/ha</option>
+    </select>`;
+}
+
+function readOnlyValue(col, f) {
+  if (col.key === 'gerk') return f.cadastre_id;
+  if (col.key === 'area') return f.area_ha != null ? `${f.area_ha} ha` : '';
+  if (col.key === 'name') return f.name;
+  return '';
+}
+
+function cellHtml(col, f, t) {
+  if (!col.type) {
+    const value = readOnlyValue(col, f);
+    return `<td data-label="${escapeHtml(col.label)}" class="decl-readonly">${escapeHtml(value)}</td>`;
+  }
+  const value = f[col.key];
+  let input;
+  if (col.type === 'bool') input = yesNoSelect(col.key, value, t);
+  else if (col.type === 'unit') input = unitSelect(col.key, value, t);
+  else if (col.type === 'number') input = `<input class="field-input" data-key="${col.key}" type="number" step="0.01" min="0" inputmode="decimal" value="${value ?? ''}" />`;
+  else input = `<input class="field-input" data-key="${col.key}" type="text" value="${escapeHtml(value)}" />`;
+  return `<td data-label="${escapeHtml(col.label)}">${input}</td>`;
+}
+
 // data-label on every <td> drives the mobile stacked layout (see
 // deklaracija.css) — table collapses to one block-row per field there,
 // each cell showing its own column label via a ::before reading it.
-function fieldRowHtml(f, year, t) {
-  const meta = [f.cadastre_id, f.area_ha != null ? `${f.area_ha} ha` : null].filter(Boolean).join(' · ');
-  return `
-    <tr class="decl-row" data-field-id="${f.field_id}">
-      <td data-label="GERK" class="decl-gerk-cell">
-        <span class="decl-gerk-name">${escapeHtml(f.name)}</span>
-        <span class="decl-gerk-meta">${escapeHtml(meta)}</span>
-      </td>
-      <td data-label="${escapeHtml(t.cropCurrent(year))}">
-        <input class="field-input" data-key="crop_current" type="text" value="${escapeHtml(f.crop_current)}" />
-      </td>
-      <td data-label="${escapeHtml(t.cropNext(year))}">
-        <input class="field-input" data-key="crop_next" type="text" value="${escapeHtml(f.crop_next)}" />
-      </td>
-      <td data-label="${t.greenCover}">${yesNoSelect('green_cover', f.green_cover, t)}</td>
-      <td data-label="${t.strawStays}">${yesNoSelect('straw_stays', f.straw_stays, t)}</td>
-      <td data-label="${t.expectedYield}">
-        <input class="field-input" data-key="expected_yield_t_per_ha" type="number" step="0.01" min="0" inputmode="decimal" value="${f.expected_yield_t_per_ha ?? ''}" />
-      </td>
-      <td data-label="${t.organicFertilizerUsed}">${yesNoSelect('organic_fertilizer_used', f.organic_fertilizer_used, t)}</td>
-      <td data-label="${t.organicFertilizerType}">
-        <input class="field-input" data-key="organic_fertilizer_type" type="text" value="${escapeHtml(f.organic_fertilizer_type)}" />
-      </td>
-      <td data-label="${t.organicFertilizerAmount}">
-        <input class="field-input" data-key="organic_fertilizer_amount" type="number" step="0.01" min="0" inputmode="decimal" value="${f.organic_fertilizer_amount ?? ''}" />
-      </td>
-      <td data-label="${t.organicFertilizerUnit}">
-        <select class="field-select" data-key="organic_fertilizer_unit">
-          <option value="">${t.dash}</option>
-          <option value="t/ha" ${f.organic_fertilizer_unit === 't/ha' ? 'selected' : ''}>t/ha</option>
-          <option value="m3/ha" ${f.organic_fertilizer_unit === 'm3/ha' ? 'selected' : ''}>m3/ha</option>
-        </select>
-      </td>
-    </tr>`;
+function fieldRowHtml(f, columns, t) {
+  const cells = columns.map((col) => cellHtml(col, f, t)).join('');
+  return `<tr class="decl-row" data-field-id="${f.field_id}">${cells}</tr>`;
 }
 
 function render(data) {
   const t = LABELS[data.lang] || LABELS.sl;
+  const fieldType = data.field_type === 'trajni_nasad' ? 'trajni_nasad' : 'polje';
+  const columns = getColumns(t, data.year, fieldType);
   document.documentElement.lang = data.lang;
   document.title = `${t.title} — ${data.customer_name}`;
 
@@ -124,21 +185,10 @@ function render(data) {
         <div class="decl-table-wrap">
           <table class="decl-table">
             <thead>
-              <tr>
-                <th>GERK</th>
-                <th>${t.cropCurrent(data.year)}</th>
-                <th>${t.cropNext(data.year)}</th>
-                <th>${t.greenCover}</th>
-                <th>${t.strawStays}</th>
-                <th>${t.expectedYield}</th>
-                <th>${t.organicFertilizerUsed}</th>
-                <th>${t.organicFertilizerType}</th>
-                <th>${t.organicFertilizerAmount}</th>
-                <th>${t.organicFertilizerUnit}</th>
-              </tr>
+              <tr>${columns.map((c) => `<th>${escapeHtml(c.label)}</th>`).join('')}</tr>
             </thead>
             <tbody>
-              ${data.fields.map((f) => fieldRowHtml(f, data.year, t)).join('')}
+              ${data.fields.map((f) => fieldRowHtml(f, columns, t)).join('')}
             </tbody>
           </table>
         </div>
@@ -200,11 +250,12 @@ async function onSubmit(e, t) {
   const toNum = (v) => (v === '' ? null : Number(v));
 
   const declarations = Array.from(document.querySelectorAll('.decl-row')).map((row) => {
-    const get = (key) => row.querySelector(`[data-key="${key}"]`).value;
+    const get = (key) => row.querySelector(`[data-key="${key}"]`)?.value ?? '';
     return {
       field_id: row.dataset.fieldId,
       crop_current: get('crop_current') || null,
       crop_next: get('crop_next') || null,
+      variety: get('variety') || null,
       green_cover: toBool(get('green_cover')),
       straw_stays: toBool(get('straw_stays')),
       expected_yield_t_per_ha: toNum(get('expected_yield_t_per_ha')),
@@ -212,6 +263,7 @@ async function onSubmit(e, t) {
       organic_fertilizer_type: get('organic_fertilizer_type') || null,
       organic_fertilizer_amount: toNum(get('organic_fertilizer_amount')),
       organic_fertilizer_unit: get('organic_fertilizer_unit') || null,
+      regenerative_practices: toBool(get('regenerative_practices')),
     };
   });
 

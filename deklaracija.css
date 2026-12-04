@@ -79,31 +79,32 @@
 
 .decl-table tbody tr:last-child td { border-bottom: none; }
 
-.decl-table .field-input,
 .decl-table .field-select {
   min-width: 90px;
 }
 
-.decl-table td:nth-child(2) .field-input,
-.decl-table td:nth-child(3) .field-input,
-.decl-table td:nth-child(8) .field-input {
+.decl-table input.field-input[type="text"] {
   min-width: 140px;
 }
 
-.decl-gerk-cell {
+.decl-table input.field-input[type="number"] {
+  min-width: 90px;
+}
+
+/* The 3 read-only columns (GERK/ARKOD, površina, ime) come from our own
+   records, not something the customer fills in — plain text, no input
+   chrome. First one also pins to the left (position: sticky) so you don't
+   lose track of which row you're on once you scroll right past it. */
+.decl-readonly {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.decl-table td:first-child,
+.decl-table th:first-child {
   position: sticky;
   left: 0;
   background: var(--surface);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.decl-gerk-name { font-weight: 600; white-space: normal; }
-
-.decl-gerk-meta {
-  font-size: .75rem;
-  color: var(--text-secondary);
 }
 
 /* ---- Phone: the table collapses to one block "card" per row — each
@@ -148,15 +149,21 @@
     min-width: 0;
   }
 
-  .decl-gerk-cell {
+  .decl-table td:first-child,
+  .decl-table th:first-child {
     position: static;
-    display: block;
+  }
+
+  .decl-table td.decl-readonly {
+    font-weight: 600;
+  }
+
+  .decl-table td:first-child.decl-readonly {
+    font-size: 1rem;
     padding-bottom: 8px;
     margin-bottom: 4px;
     border-bottom: 1px solid var(--border-light);
   }
-
-  .decl-gerk-cell::before { content: none; }
 }
 
 .decl-submit-bar {

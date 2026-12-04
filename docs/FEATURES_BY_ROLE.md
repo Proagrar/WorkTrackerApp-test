@@ -1,6 +1,6 @@
 # Funkcionalnosti po vlogah
 
-Stanje: **v4.192** (2026-12-04)
+Stanje: **v4.193** (2026-12-04)
 
 ## Vloge
 
@@ -12,7 +12,7 @@ Aplikacija pozna tri vloge uporabnikov. Vsaka višja vloga ima tudi vse funkcion
 | **Vodja organizacije** | `supervisor` | Vse naloge, evidenco dela vseh operaterjev v svoji organizaciji |
 | **Administrator** | `admin` | Vse — plus ustvarjanje in urejanje nalogov, strank in uporabnikov |
 
-Poleg tega obstaja še **stranka brez računa**, ki prek povezave izpolni deklaracijo posevkov — tabelarični vnos (ena vrstica na GERK, Excel-podoben), na telefonu se vsaka vrstica prikaže kot svoja kartica.
+Poleg tega obstaja še **stranka brez računa**, ki prek povezave izpolni deklaracijo posevkov — tabelarični vnos (ena vrstica na GERK, stolpci kot v pravi predlogi "Tabela kulture"/LabResults, vrsta Polje ali Trajni nasad glede na izbiro admina ob ustvarjanju povezave), na telefonu se vsaka vrstica prikaže kot svoja kartica.
 
 Samoregistracija ni mogoča — račune ustvari samo administrator (od v3.7).
 
@@ -140,7 +140,7 @@ Vse zgoraj, in dodatno:
 
 **Seznam strank**
 - Seznam strank z iskanjem in podrobnosti stranke
-- Ustvarjanje povezave za deklaracijo (jezik samodejno), kopiranje, pošiljanje po e-pošti / ponovno pošiljanje, zgodovina povezav
+- Ustvarjanje povezave za deklaracijo (jezik samodejno, vrsta kulture Polje/Trajni nasad ročno), kopiranje, pošiljanje po e-pošti / ponovno pošiljanje, zgodovina povezav
 - Pregled oddanih deklaracij posevkov po parcelah
 - Arhiviranje stranke (arhivira tudi njene parcele in naloge) in obnova
 

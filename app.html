@@ -1318,6 +1318,17 @@
         <button type="button" id="declDeleteCustomerBtn" class="btn btn-secondary btn-block">🗑 Izbriši stranko</button>
         <button type="button" id="declRestoreCustomerBtn" class="btn btn-secondary btn-block" hidden>↺ Obnovi stranko</button>
 
+        <!-- Which "Tabela kulture" column set the link's form uses — same
+             manual choice as the admin's own Tabela kulture Excel export
+             (WO_LAB_TEMPLATE_COLUMNS), since we don't have a reliable
+             per-field polje/trajni-nasad flag to pick it automatically. -->
+        <div class="field">
+          <label class="field-label" for="declFieldType">Vrsta kulture (vpliva na stolpce v povezavi)</label>
+          <select class="field-input field-select" id="declFieldType">
+            <option value="polje">Polje (njive)</option>
+            <option value="trajni_nasad">Trajni nasad (vinograd, sadovnjak)</option>
+          </select>
+        </div>
         <button type="button" id="declGenerateBtn" class="btn btn-secondary btn-block">Ustvari povezavo</button>
         <div id="declLinkResult" hidden></div>
 

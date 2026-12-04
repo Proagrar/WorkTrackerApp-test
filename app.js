@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.192';
+const APP_VERSION = 'v4.193';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -269,6 +269,7 @@ let declShowDeletedActive = false;
 const declDeleteCustomerBtn  = document.getElementById('declDeleteCustomerBtn');
 const declRestoreCustomerBtn = document.getElementById('declRestoreCustomerBtn');
 const declGenerateBtn        = document.getElementById('declGenerateBtn');
+const declFieldType          = document.getElementById('declFieldType');
 const declLinkResult         = document.getElementById('declLinkResult');
 const declLinksList          = document.getElementById('declLinksList');
 const declTableWrap          = document.getElementById('declTableWrap');
@@ -7681,6 +7682,7 @@ declGenerateBtn.addEventListener('click', async () => {
   const { data: token, error } = await supabase.rpc('create_field_declaration_link', {
     p_customer_id: declCustomerId,
     p_year: year,
+    p_field_type: declFieldType.value,
   });
   declGenerateBtn.disabled = false;
 
@@ -7757,7 +7759,7 @@ function renderDeclLinks(links) {
     return `
       <div class="decl-link-row">
         <div class="decl-link-meta">
-          <strong>${l.year}</strong> · ${l.lang.toUpperCase()}
+          <strong>${l.year}</strong> · ${l.lang.toUpperCase()} · ${l.field_type === 'trajni_nasad' ? 'Trajni nasad' : 'Polje'}
           ${expired ? '<span class="wo-status-badge wo-status--plan">Poteklo</span>' : ''}
           <div class="decl-link-sub">
             Ustvarjeno: ${created}${lastUsed ? ' · Zadnja uporaba: ' + lastUsed : ' · še ni uporabljeno'}
