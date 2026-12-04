@@ -186,7 +186,7 @@ async function loadLabResults() {
   const [{ data, error }] = await Promise.all([
     fetchAll(() => supabase
       .from('lab_soil_result')
-      .select('id, sample_no, lab_sample_code, ph_kcl, p2o5, k2o, humus_pct, mg, raw_values, notes, analysis_date, created_at, vzorec_id, import_file_id, '
+      .select('id, sample_no, lab_sample_code, ph_kcl, p2o5, k2o, humus_pct, mg, raw_values, notes, analysis_date, created_at, vzorec_id, import_file_id, is_calculated, '
         + 'lab_import_file(file_name, imported_at), '
         + 'delovni_nalogi_vzorci(id, sample_no, delovni_nalogi_gerki(id, gerk_code, field_id, fields(name), delovni_nalogi(id, stevilka, customers(id, naziv, company_name))))')
       .order('created_at', { ascending: false })
@@ -225,7 +225,7 @@ async function loadQualifyingSegments() {
       rows.push(result
         ? { ...result, gerk: g, isMissing: false, isManual: !result.import_file_id }
         : { id: `missing:${s.id}`, sample_no: s.sample_no, lab_sample_code: null, ph_kcl: null, p2o5: null, k2o: null, humus_pct: null, mg: null,
-            raw_values: null, analysis_date: null, lab_import_file: null, import_file_id: null, vzorec_id: s.id, gerk: g, isMissing: true, isManual: false });
+            raw_values: null, analysis_date: null, lab_import_file: null, import_file_id: null, is_calculated: false, vzorec_id: s.id, gerk: g, isMissing: true, isManual: false });
     }
   }
   labAllRows = rows;
@@ -296,12 +296,14 @@ const LAB_VALUE_COLUMNS = [
     render: r => {
       const badge = r.isMissing
         ? `<span class="fert-badge fert-badge--danger" title="Nalog ima že vsaj en rezultat, ta segment pa ga še nima">⚠ Manjka</span>`
-        : r.lab_import_file
-          // long names ("Proagrar d.o.o._21.10.2026.xlsx") cut with … — full name + import date on hover
-          ? `<span class="fert-muted fert-ellipsis" title="${esc(`${r.lab_import_file.file_name} · uvoženo ${fmtDate(r.lab_import_file.imported_at)}`)}">${esc(r.lab_import_file.file_name)}</span>`
-          : r.isManual
-            ? `<span class="fert-badge fert-badge--ok" title="Ni iz uvoza Excel datoteke — vneseno ročno ali prek MCP">✓ Ročno</span>`
-            : `<span class="fert-muted">—</span>`;
+        : r.is_calculated
+          ? `<span class="fert-badge fert-badge--warn" title="Ni pravi laboratorijski rezultat — napovedana in potrjena vrednost iz Napovednega modela">⚙ Izračunano</span>`
+          : r.lab_import_file
+            // long names ("Proagrar d.o.o._21.10.2026.xlsx") cut with … — full name + import date on hover
+            ? `<span class="fert-muted fert-ellipsis" title="${esc(`${r.lab_import_file.file_name} · uvoženo ${fmtDate(r.lab_import_file.imported_at)}`)}">${esc(r.lab_import_file.file_name)}</span>`
+            : r.isManual
+              ? `<span class="fert-badge fert-badge--ok" title="Ni iz uvoza Excel datoteke — vneseno ročno ali prek MCP">✓ Ročno</span>`
+              : `<span class="fert-muted">—</span>`;
       // Edit button only for a "linked"-mode row (always carries .gerk) —
       // ročno urejanje dela tako na manjkajočih kot na že uvoženih
       // rezultatih (Matej, 2026-11-20). An "unlinked" raw lab_soil_result
@@ -512,6 +514,11 @@ els.labEditSaveBtn.addEventListener('click', async () => {
   els.labEditSaveBtn.querySelector('.btn-label').hidden = true;
   els.labEditSaveBtn.querySelector('.btn-spinner').hidden = false;
   try {
+    // A manual edit of a previously-calculated (Napovedni model) row always
+    // demotes it back to a real result — typing a value by hand means it's
+    // no longer "just" the model's output, even if the number happens to
+    // match.
+    if (labEditRow.is_calculated) values.is_calculated = false;
     const { error } = labEditRow.isMissing
       ? await supabase.from('lab_soil_result').insert({ sample_no: labEditRow.sample_no, vzorec_id: labEditRow.vzorec_id, raw_values: {}, ...values })
       : await supabase.from('lab_soil_result').update(values).eq('id', labEditRow.id);
@@ -1932,7 +1939,7 @@ async function buildSegments(field) {
   if (error) throw error;
   const ids = samples.map(s => s.id);
   const nos = [...new Set(samples.map(s => s.sample_no).filter(Boolean))];
-  const labCols = 'id, vzorec_id, sample_no, ph_kcl, p2o5, k2o, humus_pct, analysis_date, lab_sample_code';
+  const labCols = 'id, vzorec_id, sample_no, ph_kcl, p2o5, k2o, humus_pct, analysis_date, lab_sample_code, is_calculated';
   const [linked, byNo, segs] = await Promise.all([
     ids.length ? supabase.from('lab_soil_result').select(labCols).in('vzorec_id', ids) : { data: [] },
     nos.length ? supabase.from('lab_soil_result').select(labCols).in('sample_no', nos).is('vzorec_id', null) : { data: [] },
@@ -1961,7 +1968,7 @@ async function buildSegments(field) {
         area_ha: area == null ? null : roundHalfUp(Number(area), 4),
         area_source: s.area_ha != null ? 'vzorec' : segArea != null ? 'segmentacija' : null,
         included: !!usable, ph_kcl: lab?.ph_kcl ?? null, p2o5: lab?.p2o5 ?? null, k2o: lab?.k2o ?? null,
-        lab: lab ? { date: lab.analysis_date, code: lab.lab_sample_code, linked: !!own } : null,
+        lab: lab ? { date: lab.analysis_date, code: lab.lab_sample_code, linked: !!own, calculated: !!lab.is_calculated } : null,
         sort_order: i,
       };
     });
@@ -2355,6 +2362,7 @@ function renderStepSegments() {
     const rows = f.segments.map((s, i) => {
       const hasLab = s.ph_kcl != null || s.p2o5 != null || s.k2o != null;
       const labCell = !hasLab ? '<span class="fert-badge fert-badge--warn">Ni analize</span>'
+        : s.lab?.calculated ? `<span class="fert-badge fert-badge--warn" title="Napovedana in potrjena vrednost iz Napovednega modela, ne pravi lab rezultat">⚙ Izračunano</span>`
         : s.lab ? `${esc(fmtDate(s.lab.date))} <span class="fert-muted">${s.lab.linked ? 'povezan' : 'po številki vzorca'}</span>` : '<span class="fert-muted">shranjeno v načrtu</span>';
       const missing = hasLab && (s.ph_kcl == null || s.p2o5 == null || s.k2o == null);
       return `<tr class="${s.included ? '' : 'fert-row--off'}">

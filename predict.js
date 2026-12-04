@@ -574,6 +574,32 @@ async function setRowConfirmed(rowId, confirmed) {
   return true;
 }
 
+// Mirrors the §4.3 map-colouring eligibility (TYPED_ELEMENTS gated by their
+// own value confirm, everything else by the row confirm) — writes exactly
+// the subset of elements that's currently "real enough to count" into
+// lab_soil_result (is_calculated=true), so Analize tal / the fert plan
+// wizard pick it up like any other result. An empty set clears the row
+// (predict_sync_calculated_lab_result deletes-then-maybe-reinserts).
+const LAB_RESULT_COLUMN = {
+  p2o5: 'p2o5', k2o: 'k2o', ka: 'ka', ph: 'ph_kcl', humus: 'humus_pct', caco3: 'caco3_pct',
+  no3_n: 'no3_no2_n', mg: 'mg', na: 'na', zn: 'zn', cu: 'cu', mn: 'mn', salts: 'salts_pct', so4_s: 'so4_s', fe: 'fe',
+};
+async function syncCalculatedLabResult(segLabel) {
+  const seg = current.segments.find(s => s.label === segLabel);
+  if (!seg || seg.role === 'lab' || seg.role === 'group') return;
+  const values = {};
+  for (const el of ELEMENTS) {
+    const v = seg.values[el.key];
+    if (!v) continue;
+    const ready = TYPED_ELEMENTS.includes(el.key) ? !!v.isConfirmed : !!seg.confirmed;
+    if (ready) values[LAB_RESULT_COLUMN[el.key]] = v.shown;
+  }
+  const { error } = await supabase.rpc('predict_sync_calculated_lab_result', {
+    p_gerk_id: current.gerk_code, p_segment_label: segLabel, p_values: values,
+  });
+  if (error) console.warn('predict_sync_calculated_lab_result', error);
+}
+
 async function saveTypedValue(segment, element, value) {
   const uid = await currentUserId();
   const { error } = await supabase.from('predict_typed_value').upsert({
@@ -637,7 +663,7 @@ function onBodyClick(e) {
     const { segment, element } = mapCb.dataset;
     const seg = current.segments.find(s => s.label === segment);
     const v = seg?.values[element];
-    setValueConfirmed(segment, element, !v?.isConfirmed, v?.raw).then(() => { refreshSegmentDisplay(segment); renderCurrent(); });
+    setValueConfirmed(segment, element, !v?.isConfirmed, v?.raw).then(() => { refreshSegmentDisplay(segment); syncCalculatedLabResult(segment); renderCurrent(); });
     return;
   }
   const pickRow = e.target.closest('[data-action="predict-pick-row"]');
@@ -656,7 +682,11 @@ function onBodyChange(e) {
   }
   if (e.target.matches('[data-action="predict-row-confirm"]')) {
     const rowId = e.target.dataset.row;
-    setRowConfirmed(rowId, e.target.checked).then(() => { refreshRow(rowId); renderCurrent(); });
+    setRowConfirmed(rowId, e.target.checked).then(() => {
+      refreshRow(rowId);
+      if (!rowId.startsWith('G:')) syncCalculatedLabResult(rowId);
+      renderCurrent();
+    });
     return;
   }
   if (e.target.matches('[data-action="predict-typed-input"]')) {
@@ -674,7 +704,7 @@ function onBodyChange(e) {
     const { segment, element } = e.target.dataset;
     const seg = current.segments.find(s => s.label === segment);
     const frozen = seg?.values[element]?.raw;
-    setValueConfirmed(segment, element, e.target.checked, frozen).then(() => { refreshSegmentDisplay(segment); renderCurrent(); });
+    setValueConfirmed(segment, element, e.target.checked, frozen).then(() => { refreshSegmentDisplay(segment); syncCalculatedLabResult(segment); renderCurrent(); });
     return;
   }
 }
