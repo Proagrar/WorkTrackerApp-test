@@ -663,6 +663,45 @@
       </div>
     </div>
 
+    <!-- Izvoz predloge "TABELA KULTURE" za izbrane delovne naloge — 4
+         variante (SLO/HR x Polje/Trajni nasad) glede na izbiro spodaj,
+         obstoječi CSV izvoz ostane ločen in nespremenjen. -->
+    <div id="woLabTemplateModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="woLabTemplateModalTitle">
+      <div class="modal-sheet modal-sheet-compact">
+        <div class="modal-handle" aria-hidden="true"></div>
+        <div class="modal-head">
+          <h3 id="woLabTemplateModalTitle" class="modal-title">Izvoz predloge "Tabela kulture"</h3>
+          <button id="woLabTemplateModalClose" class="btn btn-icon" aria-label="Zapri">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <line x1="3" y1="3" x2="17" y2="17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <line x1="17" y1="3" x2="3" y2="17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+        <div class="work-form">
+          <div class="field">
+            <label class="field-label" for="woLabTemplateCountry">Država</label>
+            <select class="field-input" id="woLabTemplateCountry">
+              <option value="Slovenija">Slovenija</option>
+              <option value="Hrvaška">Hrvaška</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="woLabTemplateType">Tip kulture</label>
+            <select class="field-input" id="woLabTemplateType">
+              <option value="polje">Polje</option>
+              <option value="trajni_nasad">Trajni nasad</option>
+            </select>
+          </div>
+          <p class="field-hint" id="woLabTemplateHint"></p>
+          <div class="form-actions">
+            <button type="button" id="woLabTemplateCancelBtn" class="btn btn-secondary btn-flex">Prekliči</button>
+            <button type="button" id="woLabTemplateConfirmBtn" class="btn btn-primary btn-flex">Izvozi</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ── Poročila (admin only) — full-screen view, not a tab-bar
          entry (opened from the + menu, no persistent button). The tab
          bar itself hides while this is shown; ← Nazaj returns to

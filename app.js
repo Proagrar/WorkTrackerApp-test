@@ -2,10 +2,20 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.186';
+const APP_VERSION = 'v4.187';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
+
+// SheetJS, loaded only when a real .xlsx export/import actually starts —
+// same CDN/version as fertilization.js's own loadSheetJs (kept in sync
+// deliberately, so the two never silently diverge).
+const SHEETJS_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs';
+let XLSX = null;
+async function loadSheetJs() {
+  if (!XLSX) XLSX = await import(SHEETJS_URL);
+  return XLSX;
+}
 
 // ── State ──────────────────────────────────────────────────────
 let currentUser  = null;
@@ -98,6 +108,13 @@ const woImportZonesWrap = document.getElementById('woImportZonesWrap');
 const woKmlInput = document.getElementById('woKmlInput');
 const woImportZonesPickBtn = document.getElementById('woImportZonesPickBtn');
 const woOneSoilImportBtn = document.getElementById('woOneSoilImportBtn');
+const woLabTemplateModal = document.getElementById('woLabTemplateModal');
+const woLabTemplateModalClose = document.getElementById('woLabTemplateModalClose');
+const woLabTemplateCountry = document.getElementById('woLabTemplateCountry');
+const woLabTemplateType = document.getElementById('woLabTemplateType');
+const woLabTemplateHint = document.getElementById('woLabTemplateHint');
+const woLabTemplateCancelBtn = document.getElementById('woLabTemplateCancelBtn');
+const woLabTemplateConfirmBtn = document.getElementById('woLabTemplateConfirmBtn');
 const woImportZonesForm = document.getElementById('woImportZonesForm');
 const woImportZonesFiles = document.getElementById('woImportZonesFiles');
 const woImportZonesGerkList = document.getElementById('woImportZonesGerkList');
@@ -6259,7 +6276,7 @@ async function loadWorkOrders() {
   const [{ data, error }, { data: centerPoints }, { data: durations }, { data: completedGerks }] = await Promise.all([
     supabase
       .from('delovni_nalogi')
-      .select('*, customers(naziv, company_name, minimax_customer_id, vat_number), profiles(full_name), delovni_nalogi_gerki(id, gerk_code, kolicina_ha, lokacija, tip_lab_analize, field_id, fields(name), delovni_nalogi_vzorci(id, sample_no, sampling_date, sending_date, sampling_note, sending_note, sampling_depth_cm, area_ha, comment))')
+      .select('*, customers(naziv, company_name, minimax_customer_id, vat_number, country), profiles(full_name), delovni_nalogi_gerki(id, gerk_code, kolicina_ha, lokacija, tip_lab_analize, field_id, fields(name), delovni_nalogi_vzorci(id, sample_no, sampling_date, sending_date, sampling_note, sending_note, sampling_depth_cm, area_ha, comment))')
       .order('ustvarjen', { ascending: false }),
     // One batched call for every row's map point, instead of one RPC
     // round trip per row — see get_work_orders_center_points.
@@ -6766,12 +6783,16 @@ function buildWoSelectionBar() {
       <button type="button" class="wlg-sel-action" data-action-id="wo-sel-export" aria-label="Izvozi izbrane naloge v Excel" title="Izvozi izbrane naloge v Excel">
         ${WLG_SEL_ICON_DOWNLOAD}<span class="wlg-sel-action-label">Izvozi</span>
       </button>
+      <button type="button" class="wlg-sel-action" data-action-id="wo-sel-lab-template" aria-label="Izvozi predlogo Tabela kulture" title="Izvozi predlogo 'Tabela kulture' (SLO/HR, Polje/Trajni nasad)">
+        ${WLG_SEL_ICON_DOWNLOAD}<span class="wlg-sel-action-label">Tabela kulture</span>
+      </button>
       <button type="button" class="wlg-sel-action wlg-sel-action--danger" data-action-id="wo-sel-delete" aria-label="Izbriši izbrane naloge" title="Izbriši izbrane naloge">
         ${WLG_SEL_ICON_TRASH}<span class="wlg-sel-action-label">Izbriši</span>
       </button>
     </div>`;
   woSelectionBar.querySelector('[data-action="wo-sel-close"]').addEventListener('click', clearWoSelection);
   woSelectionBar.querySelector('[data-action-id="wo-sel-export"]').addEventListener('click', e => exportSelectedWorkOrdersToExcel(e.currentTarget));
+  woSelectionBar.querySelector('[data-action-id="wo-sel-lab-template"]').addEventListener('click', openWoLabTemplateModal);
   woSelectionBar.querySelector('[data-action-id="wo-sel-delete"]').addEventListener('click', e => bulkDeleteSelectedWorkOrders(e.currentTarget));
 }
 buildWoSelectionBar();
@@ -6862,6 +6883,91 @@ function exportSelectedWorkOrdersToExcel(btn) {
     btn.disabled = false;
   }
 }
+
+// ── "Tabela kulture" template export — 4 variants (SLO/HR × Polje/Trajni
+// nasad) of a customer-facing Excel sheet, column headers copied verbatim
+// from the 4 real templates in LabResults/ (Matej, 2026-12-04). Only
+// GERK/ARKOD code, area (ha) and field name are filled in — every other
+// column is left blank in the real templates too, for the office/customer
+// to complete by hand afterwards. Separate from (and doesn't touch)
+// exportSelectedWorkOrdersToExcel's own CSV export above.
+const WO_LAB_TEMPLATE_COLUMNS = {
+  Slovenija: {
+    polje: ['GERKI', 'POVRŠINA POLJA (ha)', 'IME POLJA', 'OZELENITEV DA/NE', 'KULTURA 2026', 'KULTURA 2027', 'SLAMA OSTANE DA/NE', 'PRIČAKOVAN PRIDELEK 2027 (u T/h)', 'ORGANSKO GNOJILO DA/NE', 'TIP O.GNOJILA', 'KOLIČINA O.GNOJILA t/ha,m3/h', 'V PRIHODNOSTI ŽELIM UVESTI REGENERATIVNE PRAKSE (DA/NE)'],
+    trajni_nasad: ['GERKI', 'POVRŠINA POLJA (ha)', 'IME POLJA', 'OZELENITEV DA/NE', 'KULTURA (VINOGRAD, SADOVNJAK)', 'SORTA ', 'PRIČAKOVAN PRIDELEK 2027 (u T/h)', 'ORGANSKO GNOJILO DA/NE', 'TIP O.GNOJILA', 'KOLIČINA O.GNOJILA t/ha,m3/h', 'V PRIHODNJE ŽELIM UVAJATI REGENERATIVNE PRAKSE (DA/NE)'],
+  },
+  Hrvaška: {
+    polje: ['ARKOD', 'POVRŠINA ARKODA (ha)', 'IME ARKODA', 'ZELENA GNOJIDBA DA/NE', 'KULTURA 2026', 'KULTURA 2027', 'SLAMA SA POLJA DA/NE', 'PLANIRANI PRINOS 2027 (u T)', 'ORGANSKO GNOJIVO DA/NE', 'TIP O.GNOJIVA', 'KOLIČINA O.GNOJIVA t/ha,m3/h', 'U BUDUĆNOSTI ŽELIM  UVESTI REGENERATIVNE PRAKSE (DA/NE)'],
+    trajni_nasad: ['ARKOD', 'POVRŠINA ARKODA (ha)', 'IME ARKODA', 'ZELENA GNOJIDBA DA/NE', 'KULTURA  (VOČNJAK, VINOGRAD)', 'SORTA ', 'PLANIRANI PRINOS 2027 (u T)', 'ORGANSKO GNOJIVO DA/NE', 'TIP O.GNOJIVA', 'KOLIČINA O.GNOJIVA t/ha,m3/h', 'U BUDUĆNOSTI ŽELIM  UVESTI REGENERATIVNE PRAKSE (DA/NE)'],
+  },
+};
+
+function updateWoLabTemplateHint() {
+  const country = woLabTemplateCountry.value;
+  const orders = workOrders.filter(wo => selectedWorkOrderIds.has(wo.id) && (wo.customers?.country || 'Slovenija') === country);
+  const gerkCount = new Set(orders.flatMap(wo => (wo.delovni_nalogi_gerki || []).map(g => g.gerk_code))).size;
+  woLabTemplateHint.textContent = orders.length
+    ? `${gerkCount} ${gerkCount === 1 ? 'GERK' : 'GERK-ov'} iz ${orders.length} ${orders.length === 1 ? 'izbranega naloga' : 'izbranih nalogov'} ustreza državi "${country}".`
+    : `Noben izbran nalog nima stranke iz "${country}" — preveri izbiro ali izbrane naloge.`;
+}
+
+function openWoLabTemplateModal() {
+  if (!selectedWorkOrderIds.size) return;
+  woLabTemplateCountry.value = 'Slovenija';
+  woLabTemplateType.value = 'polje';
+  updateWoLabTemplateHint();
+  showModalAnimated(woLabTemplateModal);
+}
+function closeWoLabTemplateModal() {
+  hideModalAnimated(woLabTemplateModal);
+}
+woLabTemplateModalClose.addEventListener('click', closeWoLabTemplateModal);
+woLabTemplateCancelBtn.addEventListener('click', closeWoLabTemplateModal);
+woLabTemplateModal.addEventListener('click', e => { if (e.target === woLabTemplateModal) closeWoLabTemplateModal(); });
+woLabTemplateCountry.addEventListener('change', updateWoLabTemplateHint);
+woLabTemplateType.addEventListener('change', updateWoLabTemplateHint);
+
+async function confirmWoLabTemplateExport() {
+  const country = woLabTemplateCountry.value;
+  const type = woLabTemplateType.value;
+  const orders = workOrders.filter(wo => selectedWorkOrderIds.has(wo.id) && (wo.customers?.country || 'Slovenija') === country);
+  if (!orders.length) { alert(`Noben izbran nalog nima stranke iz "${country}".`); return; }
+
+  // One row per GERK, not per order/segment (the real templates list each
+  // field once) — deduped by code, keeping the first one seen. workOrders
+  // is already newest-first (loadWorkOrders orders by ustvarjen desc), so
+  // that's the most recently created order's version of that GERK.
+  const seen = new Set();
+  const rows = [];
+  for (const wo of orders) {
+    for (const g of (wo.delovni_nalogi_gerki || [])) {
+      if (!g.gerk_code || seen.has(g.gerk_code)) continue;
+      seen.add(g.gerk_code);
+      const segments = g.delovni_nalogi_vzorci || [];
+      const ha = g.kolicina_ha != null ? Number(g.kolicina_ha) : segments.reduce((sum, s) => sum + (Number(s.area_ha) || 0), 0);
+      rows.push([g.gerk_code, ha || '', g.fields?.name || '']);
+    }
+  }
+  if (!rows.length) { alert('Izbrani nalogi nimajo GERK-ov za to državo.'); return; }
+
+  woLabTemplateConfirmBtn.disabled = true;
+  try {
+    const header = WO_LAB_TEMPLATE_COLUMNS[country][type];
+    const XLSX = await loadSheetJs();
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+    ws['!cols'] = header.map((_, i) => ({ wch: i === 0 ? 14 : i === 2 ? 22 : 16 }));
+    XLSX.utils.book_append_sheet(wb, ws, 'TABELA KULTURE');
+    const typeLabel = type === 'polje' ? 'polja' : 'trajni_nasad';
+    XLSX.writeFile(wb, `tabela_kulture_${country.toLowerCase()}_${typeLabel}_${todayISO()}.xlsx`);
+    closeWoLabTemplateModal();
+  } catch (err) {
+    alert('Napaka pri izvozu: ' + (err.message || err));
+  } finally {
+    woLabTemplateConfirmBtn.disabled = false;
+  }
+}
+woLabTemplateConfirmBtn.addEventListener('click', confirmWoLabTemplateExport);
 
 function updateWoSearchClearBtn() {
   woSearchClearBtn.hidden = !woSearchStranka.value;
