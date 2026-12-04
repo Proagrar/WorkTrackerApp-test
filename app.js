@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.190';
+const APP_VERSION = 'v4.191';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -108,6 +108,7 @@ const woImportZonesWrap = document.getElementById('woImportZonesWrap');
 const woKmlInput = document.getElementById('woKmlInput');
 const woImportZonesPickBtn = document.getElementById('woImportZonesPickBtn');
 const woOneSoilImportBtn = document.getElementById('woOneSoilImportBtn');
+const woOneSoilExportBtn = document.getElementById('woOneSoilExportBtn');
 const woLabTemplateModal = document.getElementById('woLabTemplateModal');
 const woLabTemplateModalClose = document.getElementById('woLabTemplateModalClose');
 const woLabTemplateCountry = document.getElementById('woLabTemplateCountry');
@@ -3577,12 +3578,10 @@ const WLG_SEL_ICON_CLOSE = `<svg width="16" height="16" viewBox="0 0 20 20" fill
 const WLG_SEL_ICON_TRASH = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 6h12M8 6V4.5A1.5 1.5 0 0 1 9.5 3h1A1.5 1.5 0 0 1 12 4.5V6m-6 0v9a1.5 1.5 0 0 0 1.5 1.5h5A1.5 1.5 0 0 0 14 15V6M7.5 9v4M12.5 9v4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const WLG_SEL_ICON_DOWNLOAD = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M4 14v1.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const WLG_SEL_ICON_ZIP = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M10 4v2m0 2v2m0 2v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
-const WLG_SEL_ICON_KML = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3 4 6.5v7L10 17l6-3.5v-7L10 3Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M10 3v14M4 6.5l6 3.5 6-3.5" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
 
 const GERK_SELECTION_ACTIONS = [
   { id: 'export',     label: 'Izvozi',      tooltip: 'Izvozi izbrane GERKE v Excel',                 icon: WLG_SEL_ICON_DOWNLOAD, variant: 'default', onClick: exportSelectedGerksToExcel },
   { id: 'export-shp', label: 'ZIP',          tooltip: 'Izvozi meje izbranih GERKOV (shapefile/NextFarm) — cona vzorčenja, če obstaja, sicer uradna meja GERK-a', icon: WLG_SEL_ICON_ZIP, variant: 'default', onClick: exportSelectedGerksToShapefile },
-  { id: 'export-kml', label: 'Export v OneSoil', tooltip: 'Izvozi meje izbranih GERKOV v KML, za ročni uvoz in segmentacijo v OneSoil', icon: WLG_SEL_ICON_KML, variant: 'default', onClick: exportSelectedGerksToKml },
   { id: 'delete',     label: 'Briši',       tooltip: 'Izbriši izbrane GERKE iz naloga',              icon: WLG_SEL_ICON_TRASH,    variant: 'danger',  onClick: bulkDeleteSelectedGerks },
 ];
 
@@ -3740,13 +3739,16 @@ function layerGeometry(layer) {
   return gj;
 }
 
-// Exports whatever geometry is already drawn on the map for each
-// selected GERK — its official boundary shape when it has one,
+// Exports whatever geometry is already drawn on the map for every GERK
+// on this work order — its official boundary shape when it has one,
 // otherwise its imported KML zones (a text-named GERK with no
 // registry polygon has only those). A GERK with neither is skipped
 // and called out in the result message rather than silently dropped.
-function exportSelectedGerksToKml(btn) {
-  const codes = [...selectedGerkCodes];
+// Button lives on the order's own modal (next to "Uvozi iz OneSoil"),
+// not behind the GERK multi-select action bar — no need to pick GERKs
+// first, since in practice this is run on the whole order at once.
+function exportOrderGerksToKml() {
+  const codes = [...new Set((currentDetailWorkOrder?.delovni_nalogi_gerki || []).map(g => g.gerk_code))];
   if (!codes.length) return;
 
   const features = [];
@@ -4835,6 +4837,7 @@ function updateImportZonesGlobinaVisibility() {
 woImportZonesPickBtn.addEventListener('click', () => woKmlInput.click());
 woKmlInput.addEventListener('change', () => onKmlFileSelected(woKmlInput));
 woOneSoilImportBtn.addEventListener('click', onOneSoilImportClick);
+woOneSoilExportBtn.addEventListener('click', () => exportOrderGerksToKml());
 woImportZonesType.addEventListener('change', updateImportZonesGlobinaVisibility);
 woImportZonesCancelBtn.addEventListener('click', cancelKmlImport);
 woImportZonesConfirmBtn.addEventListener('click', () => confirmKmlImport(woImportZonesConfirmBtn));

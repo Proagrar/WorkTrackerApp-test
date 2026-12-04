@@ -1,6 +1,6 @@
 # Funkcionalnosti po vlogah
 
-Stanje: **v4.190** (2026-12-04)
+Stanje: **v4.191** (2026-12-04)
 
 ## Vloge
 
@@ -85,7 +85,8 @@ Vse zgoraj, in dodatno:
 - Sestavljen vnos GERK-a (npr. "688697+6492082+6492080"), kadar eno dejansko polje sestavlja več uradnih GERK-ov — zemljevid prikaže in izračuna vse združene meje kot en vnos
 - Dodajanje stranke nalogu, ki je (izjemoma) nima — "+ Dodaj stranko" v glavi naloga; enako kot pri ustvarjanju naloga je mogoče tudi ustvariti povsem novo stranko na mestu ("+ Dodaj novo stranko")
 - Sprememba izvajalca neposredno v glavi naloga (spustni seznam) — enaka dodelitev kot s kartice v Planiranju
-- Izbira več GERK-ov znotraj enega naloga → **izvoz v Excel** (CSV, ena vrstica na segment: GERK, segment, ha — ha je površina posameznega segmenta, ne skupna površina GERK-a), **izvoz vzorčenja** (shapefile .shp/.shx/.dbf/.prj v .zip, ena vrstica na cono, v obliki za NextFarm/laboratorij — ha, št. segmenta, prostorski sistem UTM 33N, stolpci z laboratorijskimi vrednostmi prazni do prejema rezultatov; GERK-i brez uvožene cone se preskočijo), **izvoz v KML** (uradna meja GERK-a, ali uvožena cona če obstaja — za ročni uvoz in segmentacijo v OneSoil, preden se segmentacija uvozi nazaj prek »Uvoz con neposredno iz OneSoil«) ali skupno brisanje
+- Izbira več GERK-ov znotraj enega naloga → **izvoz v Excel** (CSV, ena vrstica na segment: GERK, segment, ha — ha je površina posameznega segmenta, ne skupna površina GERK-a), **izvoz vzorčenja** (shapefile .shp/.shx/.dbf/.prj v .zip, ena vrstica na cono, v obliki za NextFarm/laboratorij — ha, št. segmenta, prostorski sistem UTM 33N, stolpci z laboratorijskimi vrednostmi prazni do prejema rezultatov; GERK-i brez uvožene cone se preskočijo) ali skupno brisanje
+- Gumb **"Export v OneSoil"** (ob »Uvozi iz OneSoil«, nad seznamom GERK-ov) — izvozi meje vseh GERK-ov naloga naenkrat v KML (uradna meja GERK-a, ali uvožena cona če obstaja), za ročni uvoz in segmentacijo v OneSoil, preden se segmentacija uvozi nazaj prek »Uvoz con neposredno iz OneSoil«
 - Izbira več delovnih nalogov (potrditveni okvirčki v glavnem seznamu) → **izvoz v Excel** ali skupno brisanje. Izvoz je CSV (odpre se neposredno v Excelu), ena vrstica na segment GERK-a (ali na GERK, če ta nima segmentov), stolpci: Št. naloga, Datum, Status, Izvajalec, GERK, Ha, Ime gerka, Segment, Vzorčenje, Stranka — segmenti razvrščeni naraščajoče po številki, Ha je površina posameznega GERK-a (iz uvožene KML cone ali ročnega vnosa), ne vsota po segmentih
 - Isti izbor delovnih nalogov → **izvoz predloge "Tabela kulture"** (.xlsx, ločeno od zgornjega CSV izvoza) — izbereš državo (Slovenija/Hrvaška) in tip kulture (Polje/Trajni nasad), nato se generira ena od 4 pravih predlog z izpolnjeno kodo GERK-a/ARKOD-a, površino in imenom polja (ostali stolpci ostanejo prazni za ročno dopolnitev), eno vrstico na GERK (ne podvojeno, če je GERK na več izbranih nalogih)
 - Dodajanje, urejanje in brisanje segmentov / vzorcev (št. vzorca, vzorčenje, globina) ter tip LAB analize (basic / micro elements)
