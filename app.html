@@ -844,6 +844,11 @@
                order has no customer at all yet — see updateOrderHeader()/
                assignCustomerToWorkOrder() in app.js. -->
           <button type="button" id="woAssignCustomerBtn" class="btn btn-secondary btn-sm" hidden>+ Dodaj stranko</button>
+          <!-- Admin only, shown next to the label once a customer IS set —
+               opens the same search box to pick a replacement. Hidden once
+               the order already has an invoice requested/issued (see
+               updateOrderHeader()). -->
+          <button type="button" id="woSwapCustomerBtn" class="btn btn-ghost btn-sm" hidden title="Zamenjaj stranko">⇄ Zamenjaj</button>
           <div id="woAssignCustomerWrap" class="wo-assign-customer-wrap" hidden>
             <input type="text" id="woAssignCustomerInput" class="field-input" placeholder="Išči stranko..." autocomplete="off">
             <ul id="woAssignCustomerSuggestions" class="gerk-suggestions" hidden></ul>

@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.202';
+const APP_VERSION = 'v4.203';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -83,6 +83,7 @@ const workLogOrderLabel = document.getElementById('workLogOrderLabel');
 // workLogOrderLabel when the open order has no stranka_id at all —
 // see updateOrderHeader()/assignCustomerToWorkOrder().
 const woAssignCustomerBtn         = document.getElementById('woAssignCustomerBtn');
+const woSwapCustomerBtn           = document.getElementById('woSwapCustomerBtn');
 const woAssignCustomerWrap        = document.getElementById('woAssignCustomerWrap');
 const woAssignCustomerInput       = document.getElementById('woAssignCustomerInput');
 const woAssignCustomerSuggestions = document.getElementById('woAssignCustomerSuggestions');
@@ -1679,11 +1680,19 @@ function updateOrderHeader() {
   // Customer: normally just the read-only label — but a handful of
   // orders (e.g. #84) somehow have no stranka_id at all, and until now
   // there was no way to fix that short of editing the DB directly.
-  // Admin-only "+ Dodaj stranko" replaces the label in that case.
+  // Admin-only "+ Dodaj stranko" replaces the label in that case. Once a
+  // customer IS set, admin gets a "⇄" to swap it for a different one
+  // (2026-12-08) — reuses the exact same search box, just a different
+  // trigger and a confirm+cleanup step in assignCustomerToWorkOrder()
+  // once a replacement is picked. Blocked once the order already has an
+  // invoice requested/issued (Matej: don't design that combination yet —
+  // simplest safe behaviour is to disallow the swap outright).
   const showAssignCustomer = !wo.stranka_id && isAdmin;
-  workLogOrderLabel.hidden = showAssignCustomer;
+  if (!wo.stranka_id) customerSwapActive = false; // nothing to swap away from
+  workLogOrderLabel.hidden = showAssignCustomer || customerSwapActive;
   woAssignCustomerBtn.hidden = !showAssignCustomer;
-  if (wo.stranka_id) woAssignCustomerWrap.hidden = true;
+  woSwapCustomerBtn.hidden = !isAdmin || !wo.stranka_id || customerSwapActive || orderHasInvoice(wo);
+  woAssignCustomerWrap.hidden = !(showAssignCustomer || customerSwapActive);
 
   // Izvajalec — admin-only reassignment dropdown. Options are loaded
   // asynchronously (loadIzvajalecEditOptions(), fire-and-forget from
@@ -1767,6 +1776,12 @@ let invoicePreviewWorkOrder = null;
 // deliberately, same reasoning as its other cross-file duplication) —
 // this module needs them for the request modal itself.
 function racuniOf(wo) { return wo.delovni_nalogi_racuni || []; }
+// Blocks the customer-swap button (updateOrderHeader) — covers both the
+// current multi-invoice rows AND the legacy single-invoice flat columns
+// still sitting on older orders from before 16.11.2026.
+function orderHasInvoice(wo) {
+  return racuniOf(wo).length > 0 || !!wo.minimax_racun_id || !!wo.racun_zahtevan_at;
+}
 function rezimLocked(wo) {
   const r = racuniOf(wo);
   return r.length ? r[0].rezim : null;
@@ -2104,11 +2119,13 @@ let currentDetailPlanDate  = null;
 // "which day's work-log am I viewing"), and the separate "Planirano" row
 // is redundant. Everywhere else workLogDateInput keeps its normal meaning.
 let currentDetailPlanIsHeaderDate = false;
+let customerSwapActive = false; // "⇄" clicked, the same search box as "+ Dodaj stranko" is open to pick the REPLACEMENT customer — see updateOrderHeader()/assignCustomerToWorkOrder()
 
 async function openWorkOrderDetail(workOrder, planId = null) {
   currentDetailWorkOrder  = workOrder;
   currentDetailDate       = todayISO();
   selectedGerkCodes       = new Set();
+  customerSwapActive      = false;
   currentDetailPlanId     = null;
   currentDetailPlanDate   = null;
   currentDetailPlanIsHeaderDate = !!planId;
@@ -7126,6 +7143,17 @@ woAssignCustomerBtn.addEventListener('click', async () => {
   woAssignCustomerInput.focus();
 });
 
+// ── Work order detail: swap the customer on an order that already has
+// one (2026-12-08) — same search box, assignCustomerToWorkOrder() below
+// does the extra confirm+cleanup once a replacement is picked.
+woSwapCustomerBtn.addEventListener('click', async () => {
+  customerSwapActive = true;
+  updateOrderHeader();
+  woAssignCustomerInput.value = '';
+  if (!customers.length) await loadCustomers();
+  woAssignCustomerInput.focus();
+});
+
 woAssignCustomerInput.addEventListener('input', () => {
   const q = woAssignCustomerInput.value.trim();
   showCustomerSuggestions(woAssignCustomerSuggestions, filterCustomers(q), q, 'wo-assign');
@@ -7150,13 +7178,29 @@ woAssignCustomerSuggestions.addEventListener('mousedown', e => {
 
 async function assignCustomerToWorkOrder(customer) {
   if (!currentDetailWorkOrder) return;
+  const isSwap = !!currentDetailWorkOrder.stranka_id;
+  if (isSwap) {
+    // Matej, 2026-12-08: keep the GERK lines (codes/segments/samples/logged
+    // work all stay exactly as they are — nothing here is destructive to
+    // actual field work), just release field_id (it points at the OLD
+    // customer's own fields row, which the new customer doesn't own).
+    const oldName = currentDetailWorkOrder.customers?.naziv || currentDetailWorkOrder.customers?.company_name || 'stare stranke';
+    const ok = confirm(`Zamenjam stranko z "${oldName}" na "${customer.name}"?\n\nGERK-i na tem nalogu ostanejo nespremenjeni, le povezava na stare podatke stranke (polja) se sprosti — admin jo lahko kasneje ročno znova poveže pri novi stranki, če je GERK tudi tam evidentiran.`);
+    if (!ok) { customerSwapActive = false; updateOrderHeader(); return; }
+  }
   woAssignCustomerInput.disabled = true;
   try {
     const { error } = await supabase.from('delovni_nalogi').update({ stranka_id: customer.id }).eq('id', currentDetailWorkOrder.id);
     if (error) throw error;
+    if (isSwap) {
+      const { error: gerkError } = await supabase.from('delovni_nalogi_gerki').update({ field_id: null }).eq('delovni_nalog_id', currentDetailWorkOrder.id);
+      if (gerkError) throw gerkError;
+      for (const g of (currentDetailWorkOrder.delovni_nalogi_gerki || [])) g.field_id = null;
+    }
     currentDetailWorkOrder.stranka_id = customer.id;
     currentDetailWorkOrder.customers = { naziv: customer.name };
     workLogOrderLabel.textContent = customer.name;
+    customerSwapActive = false;
     updateOrderHeader();
     await loadWorkOrders(); // keeps the main list's stranka column/search in sync
   } catch (e) {

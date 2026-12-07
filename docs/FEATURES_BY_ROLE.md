@@ -1,6 +1,6 @@
 # Funkcionalnosti po vlogah
 
-Stanje: **v4.201** (2026-12-07)
+Stanje: **v4.203** (2026-12-08)
 
 ## Vloge
 
@@ -84,6 +84,7 @@ Vse zgoraj, in dodatno:
 - Ročno dodajanje GERK-a/-ov obstoječemu nalogu (ne le prek uvoza KML) — isto polje za lepljenje kot pri ustvarjanju naloga (seznam šifer, ali lab. lista GERK/Ha/FMS/Št. segmenta — zadnja takoj ustvari tudi segmente/vzorce s pravo št. segmenta). Deluje ne glede na status naloga; če je nalog že "Izvedeno", se ob dodanem še nedokončanem GERK-u status samodejno vrne na "V delu". Odstranjevanje GERK-a, odstranjevanje segmentacije con
 - Sestavljen vnos GERK-a (npr. "688697+6492082+6492080"), kadar eno dejansko polje sestavlja več uradnih GERK-ov — zemljevid prikaže in izračuna vse združene meje kot en vnos
 - Dodajanje stranke nalogu, ki je (izjemoma) nima — "+ Dodaj stranko" v glavi naloga; enako kot pri ustvarjanju naloga je mogoče tudi ustvariti povsem novo stranko na mestu ("+ Dodaj novo stranko")
+- **Zamenjava stranke na nalogu, ki že ima eno** — gumb "⇄ Zamenjaj" ob imenu stranke v glavi naloga (enako iskanje kot pri dodajanju), s potrditvenim oknom pred izvedbo. GERK-i/segmenti/vzorci/opravljeno delo na nalogu ostanejo nespremenjeni, sprosti se samo povezava na polja (field_id) stare stranke. Ni na voljo, če nalog že ima zahtevan/izdan račun (da se izogne neskladju med računom in stranko)
 - Sprememba izvajalca neposredno v glavi naloga (spustni seznam) — enaka dodelitev kot s kartice v Planiranju
 - Izbira več GERK-ov znotraj enega naloga → **izvoz v Excel** (CSV, ena vrstica na segment: GERK, segment, ha — ha je površina posameznega segmenta, ne skupna površina GERK-a), **izvoz vzorčenja** (shapefile .shp/.shx/.dbf/.prj v .zip, ena vrstica na cono, v obliki za NextFarm/laboratorij — ha, št. segmenta, prostorski sistem UTM 33N, stolpci z laboratorijskimi vrednostmi prazni do prejema rezultatov; GERK-i brez uvožene cone se preskočijo) ali skupno brisanje
 - Gumb **"Export v OneSoil"** (ob »Uvozi iz OneSoil«, nad seznamom GERK-ov) — izvozi meje vseh GERK-ov naloga naenkrat v KML (uradna meja GERK-a, ali uvožena cona če obstaja), za ročni uvoz in segmentacijo v OneSoil, preden se segmentacija uvozi nazaj prek »Uvoz con neposredno iz OneSoil«
