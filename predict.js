@@ -15,13 +15,25 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 // -visible matrix table (not a popup), role-coloured map borders via <g>
 // wrappers, gradient/swatch legends under each map.
 //
-// Known simplifications vs. the spec (still true from Phases 3-4): no real
-// border-length weighting (§3.5 f3 = 0); no cross-GERK sourcing (nearby
-// fields have no lab values in the RPC yet); group member "weight" editing
-// (§3.3 group_weights) is not exposed — members always show their
-// area-based balancing share as read-only "bal X%"; Shift+click map
-// re-scoring isn't built — every source column always has an editable
-// input on the picked row instead (same net effect, simpler to use).
+// Scoring core (2026-12-07): ported from the validated reference in
+// scripts/erp_package/erp_package/4_simplified_scoring/soil_scoring.ts +
+// SCORING_FORMULAS.md — real border-length weighting and real cross-GERK
+// lab-unit sourcing (both previously missing — see
+// supabase/schema/migration_predict_borders_and_cross_gerk.sql for the
+// RPC's `borders`/`other_segments`), the full final-model method set per
+// element×situation (not just vra_w2/v2), and full-precision model
+// constants from that package's example/model.json (the real trained 2026
+// model, not a placeholder).
+//
+// Still-known simplifications: group member "weight" editing (§3.3
+// group_weights) is not exposed — members always show their area-based
+// balancing share as read-only "bal X%"; Shift+click map re-scoring isn't
+// built — every source column always has an editable input on the picked
+// row instead (same net effect, simpler to use); the editable MATRIX only
+// ever lists this GERK's own sources as columns (manual overrides are
+// own-GERK-only) — the automatic/default value and % breakdown can include
+// cross-GERK sources (shown via a title/tooltip on the row), but picking
+// one by hand isn't built.
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -39,25 +51,65 @@ const MAP_KINDS = [
   { key: 'ph', label: 'pH', unit: '' }, { key: 'humus', label: 'Humus', unit: '%' },
 ];
 
-// §2.2 model_v2_2026.json
-const FACTOR = {
-  p2o5: 0.971, k2o: 0.987, ph: 1.000, ka: 0.994, humus: 0.994, caco3: 0.964, no3_n: 0.979,
-  mg: 0.992, na: 0.994, zn: 0.977, cu: 0.974, mn: 0.890, salts: 0.955, so4_s: 0.974, fe: 0.990,
+// Full-precision 2026 model ("2026-11-20"), copied verbatim from
+// scripts/erp_package/erp_package/4_simplified_scoring/4_simplified_scoring/
+// example/model.json — the real trained model, not a placeholder. Element
+// keys lower-cased to match this file's own ELEMENTS keys; nothing else
+// changed. vra_slope/vra_slope_region are all 0 in this version (so
+// exp(g·ΔVRA) = 1 everywhere right now) — ported anyway, starts working for
+// free the moment the model is retrained with non-zero slopes.
+const MODEL = {
+  v2: {
+    w: [2.3804669099908367, -2.1780699973577056, -0.4782354435931672, -1.3468573555701846, -0.20152218173309294, 9.755812616459283e-08, 0.039517213944368315, -0.1484651560217995],
+    missing_vra_as_zero: true,
+    factor: { ph: 0.999715, ka: 0.994284, caco3: 0.963935, humus: 0.994117, no3_n: 0.979492, p2o5: 0.970774, k2o: 0.986932, mg: 0.992258, na: 0.994441, zn: 0.977033, cu: 0.973831, mn: 0.89014, salts: 0.95467, so4_s: 0.974167, fe: 0.989532 },
+    vra_slope: { ph: 0, ka: 0, caco3: 0, humus: 0, no3_n: 0, p2o5: 0, k2o: 0, mg: 0, na: 0, zn: 0, cu: 0, mn: 0, salts: 0, so4_s: 0, fe: 0 },
+    regions: ['CENTRAL_SLO', 'EAST_SLO', 'PRIMORSKA_SLO'],
+    vra_slope_region: {
+      CENTRAL_SLO: { ph: 0, ka: 0, caco3: 0, humus: 0, no3_n: 0, p2o5: 0, k2o: 0, mg: 0, na: 0, zn: 0, cu: 0, mn: 0, salts: 0, so4_s: 0, fe: 0 },
+      EAST_SLO: { ph: 0, ka: 0, caco3: 0, humus: 0, no3_n: 0, p2o5: 0, k2o: 0, mg: 0, na: 0, zn: 0, cu: 0, mn: 0, salts: 0, so4_s: 0, fe: 0 },
+      PRIMORSKA_SLO: { ph: 0, ka: 0, caco3: 0, humus: 0, no3_n: 0, p2o5: 0, k2o: 0, mg: 0, na: 0, zn: 0, cu: 0, mn: 0, salts: 0, so4_s: 0, fe: 0 },
+    },
+    kmax: 14, near_n: 6, near_r: 3000,
+  },
+  final: {
+    near_r: 3000,
+    choice: {
+      ph: { S1: 'v2', S2: 'v2', S3: 'near_farmer' }, ka: { S1: 'distance', S2: 'distance', S3: 'near_farmer' },
+      caco3: { S1: 'vra_w4', S2: 'v2', S3: 'near_farmer' }, humus: { S1: 'v2', S2: 'v2', S3: 'near_farmer' },
+      no3_n: { S1: 'distance', S2: 'distance', S3: 'near_farmer' }, p2o5: { S1: 'vra_w2', S2: 'v2', S3: 'near_farmer' },
+      k2o: { S1: 'v2', S2: 'v2', S3: 'near_farmer' }, mg: { S1: 'distance', S2: 'distance', S3: 'near_farmer' },
+      na: { S1: 'distance', S2: 'distance', S3: 'near_farmer' }, zn: { S1: 'distance', S2: 'border', S3: 'near_farmer' },
+      cu: { S1: 'distance', S2: 'distance', S3: 'near_farmer' }, mn: { S1: 'distance', S2: 'distance', S3: 'nearest' },
+      salts: { S1: 'distance', S2: 'distance', S3: 'near_farmer' }, so4_s: { S1: 'distance', S2: 'distance', S3: 'near_farmer' },
+      fe: { S1: 'distance', S2: 'distance', S3: 'near_farmer' },
+    },
+    order: {
+      ph: { S1: ['v2', 'vra_w2', 'vra_w1', 'vra_w4', 'border', 'gerk_mean', 'own_near', 'avg2', 'distance'], S2: ['v2', 'border', 'avg2', 'distance', 'gerk_mean', 'own_near'], S3: ['near_farmer', 'nearest', 'near_any', 'farmer_mean'] },
+      ka: { S1: ['own_near', 'distance', 'avg2', 'gerk_mean', 'border', 'vra_w1', 'vra_w4', 'vra_w2'], S2: ['border', 'gerk_mean', 'avg2', 'distance', 'own_near'], S3: ['near_farmer', 'near_any', 'farmer_mean', 'nearest'] },
+      caco3: { S1: ['vra_w4', 'vra_w2', 'vra_w1', 'gerk_mean', 'avg2', 'border', 'distance', 'v2', 'own_near'], S2: ['gerk_mean', 'own_near', 'avg2', 'border', 'distance', 'v2'], S3: ['nearest', 'near_any', 'near_farmer', 'farmer_mean'] },
+      humus: { S1: ['gerk_mean', 'vra_w4', 'vra_w1', 'vra_w2', 'v2', 'avg2', 'distance', 'border', 'own_near'], S2: ['distance', 'border', 'avg2', 'v2', 'own_near', 'gerk_mean'], S3: ['near_farmer', 'near_any', 'farmer_mean', 'nearest'] },
+      no3_n: { S1: ['avg2', 'border', 'gerk_mean', 'distance', 'vra_w1', 'own_near', 'vra_w4', 'vra_w2'], S2: ['distance', 'border', 'avg2', 'gerk_mean', 'own_near'], S3: ['near_farmer', 'farmer_mean', 'near_any', 'nearest'] },
+      p2o5: { S1: ['vra_w2', 'vra_w4', 'vra_w1', 'avg2', 'distance', 'gerk_mean', 'v2', 'own_near', 'border'], S2: ['border', 'v2', 'avg2', 'distance', 'gerk_mean', 'own_near'], S3: ['near_farmer', 'farmer_mean', 'near_any', 'nearest'] },
+      k2o: { S1: ['v2', 'border', 'vra_w1', 'vra_w2', 'gerk_mean', 'distance', 'avg2', 'vra_w4', 'own_near'], S2: ['own_near', 'v2', 'border', 'avg2', 'distance', 'gerk_mean'], S3: ['near_farmer', 'near_any', 'farmer_mean', 'nearest'] },
+      mg: { S1: ['own_near', 'distance', 'avg2', 'gerk_mean', 'vra_w1', 'vra_w4', 'vra_w2', 'border'], S2: ['avg2', 'distance', 'gerk_mean', 'border', 'own_near'], S3: ['near_farmer', 'farmer_mean', 'near_any', 'nearest'] },
+      na: { S1: ['distance', 'border', 'avg2', 'vra_w2', 'gerk_mean', 'own_near', 'vra_w1', 'vra_w4'], S2: ['border', 'distance', 'avg2', 'gerk_mean', 'own_near'], S3: ['near_farmer', 'near_any', 'nearest', 'farmer_mean'] },
+      zn: { S1: ['vra_w1', 'vra_w2', 'border', 'vra_w4', 'distance', 'gerk_mean', 'own_near', 'avg2'], S2: ['border', 'distance', 'own_near', 'avg2', 'gerk_mean'], S3: ['near_farmer', 'farmer_mean', 'near_any', 'nearest'] },
+      cu: { S1: ['vra_w4', 'vra_w1', 'vra_w2', 'gerk_mean', 'avg2', 'distance', 'border', 'own_near'], S2: ['border', 'distance', 'avg2', 'own_near', 'gerk_mean'], S3: ['near_any', 'near_farmer', 'nearest', 'farmer_mean'] },
+      mn: { S1: ['vra_w1', 'vra_w4', 'vra_w2', 'avg2', 'border', 'distance', 'gerk_mean', 'own_near'], S2: ['avg2', 'border', 'distance', 'gerk_mean', 'own_near'], S3: ['nearest', 'near_farmer', 'near_any', 'farmer_mean'] },
+      salts: { S1: ['vra_w1', 'vra_w4', 'vra_w2', 'border', 'distance', 'avg2', 'gerk_mean', 'own_near'], S2: ['gerk_mean', 'avg2', 'distance', 'border', 'own_near'], S3: ['nearest', 'near_farmer', 'near_any', 'farmer_mean'] },
+      so4_s: { S1: ['vra_w1', 'avg2', 'gerk_mean', 'distance', 'vra_w2', 'vra_w4', 'border', 'own_near'], S2: ['gerk_mean', 'distance', 'avg2', 'border', 'own_near'], S3: ['near_farmer', 'farmer_mean', 'near_any', 'nearest'] },
+      fe: { S1: ['vra_w4', 'vra_w2', 'vra_w1', 'border', 'distance', 'own_near', 'avg2', 'gerk_mean'], S2: ['distance', 'border', 'own_near', 'avg2', 'gerk_mean'], S3: ['near_any', 'near_farmer', 'nearest', 'farmer_mean'] },
+    },
+  },
 };
-const W = {
-  sameGerk: 2.380, logDist: -2.178, borderShare: -0.478, absDVra: -1.347, signedDVra: -0.202,
-  vraUnknown: 0.000, sameFarmer: 0.040, sourceVraStd: -0.148,
-};
+const DEFAULT_REGION = 'CENTRAL_SLO'; // no-op while every region's slope is 0 — see MODEL comment
 // §2.2 model_v2_params.json — only these 3 elements' slopes are given in the
-// spec; the rest default to 0 (ratio_m = 1) until a real grouped GERK shows up.
+// spec; the rest default to 0 (ratio_m = 1) until a real grouped GERK shows
+// up. Separate from MODEL.v2.vra_slope above (that's the v2 mix's own VRA
+// correction; this is the "združi" member-spreading slope, §4) — not part
+// of the erp_package port, left untouched.
 const VRA_SLOPE_LAB = { p2o5: -0.079, k2o: -0.056, caco3: -0.171 };
-// §3.4 "Current choice" — the only final-model override, used only while a
-// row is unedited; once a row has a saved formula, §3.4 says to use the v2
-// mix (3.3) even for P2O5/K2O.
-const FINAL_MODEL_METHOD = {
-  p2o5: { S1: 'vra_w2', S2: 'v2', S3: 'near_farmer' },
-  k2o: { S1: 'v2', S2: 'v2', S3: 'near_farmer' },
-};
 // §4.1 official ranges (mg/kg for P2O5/K2O), by texture tier
 const RANGES = {
   p2o5: { light: [120, 250], medium: [120, 250], heavy: [120, 250] },
@@ -287,81 +339,239 @@ function scaleToHundred(shares) {
   return shares.map((s, i) => ({ ...s, pct: result[i] }));
 }
 
-// ── §3.5 scoring (own-GERK sources only — see file header) ──
-function scoreSource(target, source) {
-  const d = planarDistanceM(target.centroid, source.centroid);
-  const dist = d == null ? 100 : d;
-  const f2 = Math.log(1 + Math.max(25, dist) / 100);
-  const vraKnown = target.prod_mean != null && source.prod_mean != null;
-  const f4 = vraKnown ? Math.abs(source.prod_mean - target.prod_mean) : 0;
-  const f5 = vraKnown ? (source.prod_mean - target.prod_mean) : 0;
-  const f6 = vraKnown ? 0 : 1;
-  const f8 = source.prod_std ?? 0;
-  return W.sameGerk * 1 + W.logDist * f2 + W.borderShare * 0 + W.absDVra * f4
-    + W.signedDVra * f5 + W.vraUnknown * f6 + W.sameFarmer * 1 + W.sourceVraStd * f8;
+// ── Scoring core, ported from soil_scoring.ts (features/v2Sources/
+// softShares/mixValues/finalCandidates/scoreTarget) — see file header.
+// Operates on "unit" objects shaped { id, gerk, farmer, sids, centroid,
+// area_ha, prod_mean, prod_std, value } — ownSources entries already have
+// this shape (extended below), otherUnits (cross-GERK) are built the same
+// way from data.other_segments.
+function fin(v) { return typeof v === 'number' && Number.isFinite(v); }
+function wmean(vals, weights) {
+  let s = 0, n = 0;
+  vals.forEach((v, i) => { if (fin(v) && weights[i] > 0) { s += weights[i] * v; n += weights[i]; } });
+  return n > 0 ? s / n : null;
 }
-function softmaxShares(scores) {
-  const max = Math.max(...scores);
-  const exps = scores.map(s => Math.exp(s - max));
+function borderSum(bordersMap, targetLabels, unitSids) {
+  let total = 0;
+  for (const tl of targetLabels || []) for (const ul of unitSids || []) total += bordersMap.get(tl + '|' + ul) ?? 0;
+  return total;
+}
+// A lab unit without its own VRA counts as prod = 0 here, not "unknown" —
+// MODEL.v2.missing_vra_as_zero reproduces a known bug in the live 2026
+// model on purpose (see SCORING_FORMULAS.md §1.2); flip only if/when Matej
+// says the model's been retrained with the fix.
+function unitProdForFeatures(u) { return u.prod_mean != null ? u.prod_mean : (MODEL.v2.missing_vra_as_zero ? 0 : null); }
+// The 8 v2 features of one source unit for one target (order = MODEL.v2.w).
+function features(target, u, bordersMap) {
+  const d = Math.max(planarDistanceM(target.centroid, u.centroid) ?? 100, 25);
+  const bb = borderSum(bordersMap, target.borderSegLabels, u.sids);
+  const f3 = target.perim && target.perim > 0 ? Math.min(1, bb / target.perim) : 0;
+  const up = unitProdForFeatures(u);
+  const unk = target.prod_mean == null || up == null;
+  const dp = unk ? 0 : up - target.prod_mean;
+  return [
+    u.gerk === target.gerk ? 1 : 0,
+    Math.log1p(d / 100),
+    f3,
+    Math.abs(dp),
+    dp,
+    unk ? 1 : 0,
+    firstWordLower(u.farmer) === firstWordLower(target.farmer) ? 1 : 0,
+    u.prod_std ?? 0,
+  ];
+}
+function firstWordLower(s) { return String(s ?? '').toLowerCase().trim().split(/\s+/)[0]; }
+function softShares(target, src, bordersMap) {
+  const scores = src.map(u => features(target, u, bordersMap).reduce((a, f, k) => a + f * MODEL.v2.w[k], 0));
+  const mx = Math.max(...scores);
+  const exps = scores.map(s => Math.exp(s - mx));
   const sum = exps.reduce((a, b) => a + b, 0);
   return exps.map(e => e / sum);
 }
-// §3.2 starting formula: model shares over ALL own-GERK sources, keep only
-// ≥3%, scale to 100 (whole numbers, largest remainder).
-function defaultShares(target, ownSources) {
-  const scores = ownSources.map(s => scoreSource(target, s));
-  const raw = softmaxShares(scores).map(sh => sh * 100);
-  const all = ownSources.map((s, i) => ({ id: s.id, pct: raw[i] }));
-  const kept = all.filter(s => s.pct >= 3);
-  return scaleToHundred(kept.length ? kept : all);
+// usable for v2: has a position and at least one of pH/CaCO3/humus/P2O5/K2O
+function unitUsableV2(u) { return u.centroid && ['ph', 'caco3', 'humus', 'p2o5', 'k2o'].some(p => u.value[p] != null); }
+// usable for the final model: has a position and pH or P2O5
+function unitUsableFinal(u) { return u.centroid && (u.value.ph != null || u.value.p2o5 != null); }
+// own-GERK usable units (sorted by id) + the 6 nearest usable units of
+// other GERKs within 3000 m (ties by id) — at most kmax total.
+function v2Sources(target, allUnits) {
+  const usable = allUnits.filter(unitUsableV2).slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const same = usable.filter(u => u.gerk === target.gerk);
+  const other = usable.filter(u => u.gerk !== target.gerk)
+    .map(u => ({ u, d: planarDistanceM(target.centroid, u.centroid) ?? Infinity }))
+    .filter(o => o.d <= MODEL.v2.near_r)
+    .sort((a, b) => a.d - b.d || (a.u.id < b.u.id ? -1 : 1))
+    .slice(0, MODEL.v2.near_n)
+    .map(o => o.u);
+  return same.concat(other).slice(0, MODEL.v2.kmax);
 }
-// §3.3 v2 mix value for one element, from an explicit share list (model
-// default or saved/edited — same formula either way).
-function valueFromShares(element, shares, ownSources) {
+function mixValues(src, a, dv, region) {
+  const out = {};
+  const ri = region && MODEL.v2.regions.includes(region) ? region : MODEL.v2.regions[0];
+  for (const el of ELEMENTS) {
+    const p = el.key;
+    let num = 0, den = 0;
+    src.forEach((u, i) => { const v = u.value[p]; if (v != null) { num += a[i] * v; den += a[i]; } });
+    if (den > 0) {
+      const base = num / den;
+      const g = (MODEL.v2.vra_slope[p] ?? 0) + ((MODEL.v2.vra_slope_region[ri] || {})[p] ?? 0);
+      out[p] = base * MODEL.v2.factor[p] * Math.exp(g * dv);
+    }
+  }
+  return out;
+}
+// §4 "Row value" — the matrix's own %-mix value (manual edits, own-GERK
+// sources only — see file header), independent of the final-model choice.
+function valueFromShares(element, shares, sources) {
   let num = 0, den = 0;
   for (const sh of shares) {
-    const src = ownSources.find(s => s.id === sh.id);
+    const src = sources.find(s => s.id === sh.id);
     const v = src?.value[element];
     if (v == null) continue;
     num += sh.pct * v; den += sh.pct;
   }
   if (den === 0) return null;
-  return (num / den) * (FACTOR[element] ?? 1);
+  return (num / den) * (MODEL.v2.factor[element] ?? 1);
 }
-// §3.4 vra_w{b} — own-GERK lab units only, no factor multiplication
-// (confirmed via the spec's own worked example, see project memory).
-function vraW2Value(element, target, sources, b = 2) {
-  if (target.prod_mean == null) return null;
-  let num = 0, den = 0;
-  for (const s of sources) {
-    const v = s.value[element];
-    if (v == null || s.prod_mean == null) continue;
-    const d = planarDistanceM(target.centroid, s.centroid);
-    const dist = d == null ? 100 : d;
-    const dv = Math.abs(s.prod_mean - target.prod_mean);
-    const w = (1 / (50 + dist)) * Math.exp(-b * dv / 0.1);
-    num += w * v; den += w;
+// Final-model candidate values per element, S1/S2 (own = this GERK's units)
+// or S3 (no own-GERK unit at all) — ports finalCandidates() verbatim.
+function finalCandidates(target, allUnits, bordersMap) {
+  const us = allUnits.filter(unitUsableFinal);
+  const dist = us.map(u => (!target.pos && u.gerk === target.gerk) ? 100 : (planarDistanceM(target.centroid, u.centroid) ?? Infinity));
+  const own = us.map(u => u.gerk === target.gerk);
+  const farm = us.map((u, i) => !own[i] && u.farmer === target.farmer);
+  const near = us.map((u, i) => !own[i] && dist[i] <= MODEL.final.near_r);
+  const oIdx = us.map((_, i) => i).filter(i => own[i]);
+  const cand = {};
+  if (oIdx.length) {
+    const vt = target.prod_mean;
+    const s1 = vt != null && oIdx.every(i => us[i].prod_mean != null);
+    const situation = s1 ? 'S1' : 'S2';
+    const wd = oIdx.map(i => 1 / (50 + dist[i]));
+    const nfI = us.map((_, i) => i).filter(i => farm[i] && near[i]);
+    const wnRaw = nfI.map(i => 1 / (50 + dist[i]));
+    const wnSum = wnRaw.reduce((a, b) => a + b, 0), wdSum = wd.reduce((a, b) => a + b, 0);
+    const wn = wnRaw.map(v => 0.3 * v * (wdSum / Math.max(1e-9, wnSum)));
+    const bw = oIdx.map(i => borderSum(bordersMap, target.borderSegLabels, us[i].sids));
+    const bwSum = bw.reduce((a, b) => a + b, 0);
+    for (const el of ELEMENTS) {
+      const p = el.key, v = oIdx.map(i => us[i].value[p]), c = {};
+      c.gerk_mean = wmean(v, oIdx.map(i => us[i].area_ha || 0));
+      c.distance = wmean(v, wd);
+      const pair = [c.gerk_mean, c.distance].filter(fin);
+      c.avg2 = pair.length ? pair.reduce((a, b) => a + b, 0) / pair.length : null;
+      c.border = target.pos && bwSum > 1 ? wmean(v, bw) : c.distance;
+      c.own_near = nfI.length ? wmean(v.concat(nfI.map(i => us[i].value[p])), wd.concat(wn)) : c.distance;
+      if (s1) for (const b of [1, 2, 4]) c['vra_w' + b] = wmean(v, oIdx.map((i, k) => wd[k] * Math.exp(-b * Math.abs(us[i].prod_mean - vt) / 0.1)));
+      cand[p] = c;
+    }
+    return { situation, cand };
   }
-  return den > 0 ? num / den : null;
-}
-function situationFor(target, ownSources) {
-  if (ownSources.length === 0) return 'S3';
-  if (target.prod_mean == null || ownSources.some(s => s.prod_mean == null)) return 'S2';
-  return 'S1';
-}
-
-// Base value (§3.3/§3.4, before jitter) for one element of a predicted row.
-// `savedShares` null = unedited (use the model/final-model default);
-// present = the row has a saved formula, so §3.4's override no longer
-// applies even to P2O5/K2O — always the v2 mix with those shares.
-function baseValue(element, target, ownSources, situation, savedShares) {
-  if (savedShares) return valueFromShares(element, savedShares, ownSources);
-  const method = FINAL_MODEL_METHOD[element]?.[situation];
-  if (method === 'vra_w2') {
-    const v = vraW2Value(element, target, ownSources, 2);
-    if (v != null) return v;
+  const order = us.map((_, i) => i).filter(i => fin(dist[i])).sort((a, b) => dist[a] - dist[b] || (us[a].id < us[b].id ? -1 : 1));
+  const fa = order.filter(i => farm[i] && dist[i] <= MODEL.final.near_r).slice(0, 3);
+  const an = order.filter(i => near[i]).slice(0, 6);
+  const fm = us.map((_, i) => i).filter(i => farm[i]);
+  for (const el of ELEMENTS) {
+    const p = el.key, c = {};
+    if (fa.length) c.near_farmer = wmean(fa.map(i => us[i].value[p]), fa.map(i => 1 / (50 + dist[i])));
+    if (an.length) { c.near_any = wmean(an.map(i => us[i].value[p]), an.map(i => 1 / (50 + dist[i]) ** 2)); c.nearest = us[an[0]].value[p] ?? null; }
+    if (fm.length) c.farmer_mean = wmean(fm.map(i => us[i].value[p]), fm.map(i => us[i].area_ha || 0));
+    cand[p] = c;
   }
-  return valueFromShares(element, defaultShares(target, ownSources), ownSources);
+  return { situation: 'S3', cand };
+}
+// One target's full score: v2 mix + shares/provenance, situation, and the
+// chosen final-model value+method per element (with its fallback order,
+// per SCORING_FORMULAS.md §2.4). `allUnits` = ownSources.concat(otherUnits).
+function scoreTargetFull(target, allUnits, bordersMap) {
+  if (!target.centroid) return { situation: 'S3', value: {}, method: {}, v2: {}, shares: [], provenance: '', dvra: 0 };
+  const src = v2Sources(target, allUnits);
+  let v2 = {}, shares = [], provenance = '', dv = 0;
+  if (src.length) {
+    const a = softShares(target, src, bordersMap);
+    const prodVals = src.map(u => unitProdForFeatures(u) ?? 0);
+    const pbar = src.reduce((s, u, i) => s + a[i] * prodVals[i], 0);
+    dv = target.prod_mean != null ? target.prod_mean - pbar : 0;
+    v2 = mixValues(src, a, dv, target.region);
+    shares = src.map((u, i) => ({ id: u.id, label: u.label, pct: a[i] * 100, own: u.gerk === target.gerk, dist: planarDistanceM(target.centroid, u.centroid) }))
+      .sort((x, y) => y.pct - x.pct);
+    provenance = shares.filter(s => s.pct >= 3).slice(0, 4)
+      .map(s => `${Math.round(s.pct)}% ${s.label}${s.own ? '' : ` (${Math.round(s.dist)} m)`}`).join(' + ');
+  }
+  const { situation, cand } = finalCandidates(target, allUnits, bordersMap);
+  const value = {}, method = {};
+  for (const el of ELEMENTS) {
+    const p = el.key;
+    let m = MODEL.final.choice[p]?.[situation];
+    let val = m === 'v2' ? (v2[p] ?? null) : ((cand[p] || {})[m] ?? null);
+    if (val == null) {
+      for (const m2 of MODEL.final.order[p]?.[situation] || []) {
+        if (m2 === 'v2' || m2 === 'vra_ridge') continue;
+        const x = (cand[p] || {})[m2];
+        if (x != null) { val = x; m = m2; break; }
+      }
+    }
+    if (val == null && v2[p] != null) { val = v2[p]; m = 'v2 (fallback)'; }
+    if (val != null) { value[p] = val; method[p] = m; }
+  }
+  return { situation, value, method, v2, shares, provenance, dvra: dv };
+}
+// The matrix's own %-breakdown is own-GERK-only (today's UI constraint —
+// see file header), re-normalised to 100 from the real v2 shares (which can
+// include cross-GERK sources) so the visible columns still sum to 100; the
+// full breakdown (incl. any cross-GERK share) is still shown via the row's
+// title/tooltip (see renderMatrixRow's provenance text).
+function ownOnlyShares(shares) {
+  const own = shares.filter(s => s.own).map(s => ({ id: s.id, pct: s.pct }));
+  if (!own.length) return [];
+  const kept = own.filter(s => s.pct >= 3);
+  return scaleToHundred(kept.length ? kept : own);
+}
+// Builds v2/final-model "units" (plain lab segments + lab-valued groups,
+// area-weighted centroid/VRA for groups) from a flat segment list — same
+// shape soil_scoring.ts calls a Unit, field-compatible with ownSources
+// entries. Used for every candidate "other GERK" (data.other_segments,
+// grouped by gerk_code first since group tags like "združi" aren't unique
+// across GERKs).
+function unitsFromSegments(segs, gerkCode, farmerName) {
+  const units = [];
+  for (const s of segs) {
+    if (s.lab && !s.group_id) {
+      units.push({ id: `${gerkCode}:${s.label}`, label: s.label, gerk: gerkCode, farmer: farmerName, sids: [s.label], area_ha: Number(s.area_ha) || 0, centroid: pointOf(s.centroid), prod_mean: numOrNull(s.prod_mean), prod_std: numOrNull(s.prod_std), value: s.lab });
+    }
+  }
+  for (const tag of new Set(segs.filter(s => s.group_id).map(s => s.group_id))) {
+    const members = segs.filter(s => s.group_id === tag);
+    const labSeg = members.find(m => m.lab);
+    if (!labSeg) continue; // group without a lab result yet isn't a usable source
+    const areas = members.map(m => Number(m.area_ha) || 0);
+    const centroid = weightedCentroid(members.map(m => pointOf(m.centroid)).filter(Boolean), areas);
+    const pbarDen = members.reduce((a, m) => a + (numOrNull(m.prod_mean) != null ? (Number(m.area_ha) || 0) : 0), 0);
+    const pbarNum = members.reduce((a, m) => a + (numOrNull(m.prod_mean) ?? 0) * (Number(m.area_ha) || 0), 0);
+    units.push({
+      id: `${gerkCode}:${tag}`, label: members.map(m => m.label).join('+'), gerk: gerkCode, farmer: farmerName,
+      sids: members.map(m => m.label), area_ha: areas.reduce((a, b) => a + b, 0), centroid,
+      prod_mean: pbarDen > 0 ? pbarNum / pbarDen : null,
+      prod_std: members.reduce((a, m) => a + (numOrNull(m.prod_std) ?? 0), 0) / (members.length || 1),
+      value: labSeg.lab,
+    });
+  }
+  return units;
+}
+function buildOtherUnits(otherSegments) {
+  const byGerk = new Map();
+  for (const s of otherSegments || []) {
+    if (!byGerk.has(s.gerk_code)) byGerk.set(s.gerk_code, { farmer: s.farmer, segs: [] });
+    byGerk.get(s.gerk_code).segs.push(s);
+  }
+  const units = [];
+  for (const [gerkCode, { farmer, segs }] of byGerk) units.push(...unitsFromSegments(segs, gerkCode, farmer));
+  return units;
+}
+function buildBordersMap(borders) {
+  const m = new Map();
+  for (const [a, b, len] of borders || []) m.set(a + '|' + b, (m.get(a + '|' + b) ?? 0) + Number(len));
+  return m;
 }
 
 // ── Build the full per-GERK model from the RPC payload ───────
@@ -388,11 +598,12 @@ function buildModel(code, data) {
 
   // Own-GERK lab-valued sources: lab segments (not in a group) + lab-valued
   // groups. These feed every predicted segment/group's v2 and final-model
-  // values.
+  // values — extended with gerk/farmer/sids/area_ha so each entry doubles
+  // as a v2Sources/finalCandidates "unit" directly (see scoreTargetFull).
   const ownSources = [];
   for (const s of segments) {
     if (s.role === 'lab' && !s.group_id) {
-      ownSources.push({ id: s.label, label: s.label, centroid: pointOf(s.centroid), prod_mean: numOrNull(s.prod_mean), prod_std: numOrNull(s.prod_std), value: s.lab || {} });
+      ownSources.push({ id: s.label, label: s.label, gerk: code, farmer: data.farmer, sids: [s.label], area_ha: Number(s.area_ha) || 0, centroid: pointOf(s.centroid), prod_mean: numOrNull(s.prod_mean), prod_std: numOrNull(s.prod_std), value: s.lab || {} });
     }
   }
   const groupsWithLab = groups.filter(g => g.lab);
@@ -401,8 +612,17 @@ function buildModel(code, data) {
     const memberSegs = g.members.map(m => byLabel.get(m)).filter(Boolean);
     const areas = memberSegs.map(m => Number(m.area_ha) || 0);
     const centroid = weightedCentroid(memberSegs.map(m => pointOf(m.centroid)).filter(Boolean), areas);
-    ownSources.push({ id: `G:${g.group_id}`, label: rowLabel(`G:${g.group_id}`), centroid, prod_mean: numOrNull(g.prod_mean), prod_std: numOrNull(g.prod_std), value: g.lab });
+    ownSources.push({ id: `G:${g.group_id}`, label: rowLabel(`G:${g.group_id}`), gerk: code, farmer: data.farmer, sids: memberSegs.map(m => m.label), area_ha: areas.reduce((a, b) => a + b, 0), centroid, prod_mean: numOrNull(g.prod_mean), prod_std: numOrNull(g.prod_std), value: g.lab });
   }
+
+  // Cross-GERK lab units (within 3km or same farmer — see
+  // migration_predict_borders_and_cross_gerk.sql) + real segment-to-segment
+  // border lengths within this GERK. allUnits feeds v2Sources/
+  // finalCandidates; ownSources alone still drives the matrix UI and manual
+  // edits (own-GERK-only — see file header).
+  const otherUnits = buildOtherUnits(data.other_segments);
+  const allUnits = ownSources.concat(otherUnits);
+  const bordersMap = buildBordersMap(data.borders);
 
   // Groups with no lab value yet need their own prediction first (treated
   // like a predicted segment), before their members can be balanced.
@@ -413,22 +633,30 @@ function buildModel(code, data) {
     const memberSegs = g.members.map(m => byLabel.get(m)).filter(Boolean);
     const areas = memberSegs.map(m => Number(m.area_ha) || 0);
     const centroid = weightedCentroid(memberSegs.map(m => pointOf(m.centroid)).filter(Boolean), areas);
-    const target = { centroid, prod_mean: numOrNull(g.prod_mean) };
+    // Pooled target: no single polygon, so no real border weighting for it
+    // (borderSegLabels: [] — border-dependent methods fall back to
+    // `distance` automatically, see finalCandidates/features) and perimeter
+    // is approximated as the sum of member perimeters (rare case, see plan).
+    const perim = memberSegs.reduce((a, m) => a + (Number(m.perimeter_m) || 0), 0);
+    const target = { label: rowLabel(`G:${g.group_id}`), gerk: code, farmer: data.farmer, centroid, prod_mean: numOrNull(g.prod_mean), perim, pos: true, region: DEFAULT_REGION, borderSegLabels: [] };
     predictedRows.push({ rowId: `G:${g.group_id}`, target, isGroup: true });
   }
   for (const s of segments) {
-    if (s.role === 'predicted') predictedRows.push({ rowId: s.label, target: { centroid: pointOf(s.centroid), prod_mean: numOrNull(s.prod_mean) }, isGroup: false });
+    if (s.role === 'predicted') {
+      const target = { label: s.label, gerk: code, farmer: data.farmer, centroid: pointOf(s.centroid), prod_mean: numOrNull(s.prod_mean), perim: Number(s.perimeter_m) || 0, pos: true, region: DEFAULT_REGION, borderSegLabels: [s.label] };
+      predictedRows.push({ rowId: s.label, target, isGroup: false });
+    }
   }
 
-  const rowValues = new Map(); // rowId -> { situation, values, shares, edited, confirmed, target, isGroup }
+  const rowValues = new Map(); // rowId -> { situation, values, shares, edited, confirmed, target, isGroup, provenance, method }
   for (const row of predictedRows) {
-    const situation = situationFor(row.target, ownSources);
+    const scored = scoreTargetFull(row.target, allUnits, bordersMap);
     const saved = rowState.get(row.rowId);
     const savedShares = saved?.sources?.length ? saved.sources.map(x => ({ id: x.source_id, pct: x.share })) : null;
-    const shares = savedShares || defaultShares(row.target, ownSources);
+    const shares = savedShares || ownOnlyShares(scored.shares);
     const values = {};
-    for (const el of ELEMENTS) values[el.key] = situation === 'S3' && !savedShares ? null : baseValue(el.key, row.target, ownSources, situation, savedShares);
-    rowValues.set(row.rowId, { situation, values, shares, edited: !!savedShares, confirmed: !!saved?.confirmed, target: row.target, isGroup: row.isGroup });
+    for (const el of ELEMENTS) values[el.key] = savedShares ? valueFromShares(el.key, savedShares, ownSources) : (scored.value[el.key] ?? null);
+    rowValues.set(row.rowId, { situation: scored.situation, values, shares, edited: !!savedShares, confirmed: !!saved?.confirmed, target: row.target, isGroup: row.isGroup, provenance: scored.provenance, method: scored.method });
     if (row.isGroup) groupValues.set(row.rowId.slice(2), values);
   }
 
@@ -450,6 +678,7 @@ function buildModel(code, data) {
       entry.edited = rv.edited;
       entry.confirmed = rv.confirmed;
       entry.baseValues = rv.values; // same object — matrix edits mutate rv.values in place
+      entry.provenance = rv.provenance;
       for (const el of ELEMENTS) entry.values[el.key] = finalizeValue(code, s.label, el.key, rv.values[el.key], typedState);
     } else if (s.role === 'member') {
       // §3.2/§3.3 — all members are "free"/balancing before any editing
@@ -481,12 +710,12 @@ function buildModel(code, data) {
   // still need a matrix row (§3.1) — keep them as synthetic entries.
   for (const g of groupsNoLab) {
     const rv = rowValues.get(`G:${g.group_id}`);
-    const entry = { label: rowLabel(`G:${g.group_id}`), group_id: g.group_id, area_ha: g.members.reduce((a, m) => a + (Number(byLabel.get(m)?.area_ha) || 0), 0), geojson: null, centroid: null, prod_mean: rv.target.prod_mean, role: 'group', rowId: `G:${g.group_id}`, situation: rv.situation, edited: rv.edited, confirmed: rv.confirmed, baseValues: rv.values, values: {} };
+    const entry = { label: rowLabel(`G:${g.group_id}`), group_id: g.group_id, area_ha: g.members.reduce((a, m) => a + (Number(byLabel.get(m)?.area_ha) || 0), 0), geojson: null, centroid: null, prod_mean: rv.target.prod_mean, role: 'group', rowId: `G:${g.group_id}`, situation: rv.situation, edited: rv.edited, confirmed: rv.confirmed, baseValues: rv.values, provenance: rv.provenance, values: {} };
     for (const el of ELEMENTS) entry.values[el.key] = finalizeValue(code, entry.rowId, el.key, rv.values[el.key], typedState);
     out.push(entry);
   }
 
-  return { gerk_code: code, farmer: data.farmer, country: data.country, segments: out, ownSources, rowState, typedState, rowValues, pickedRow: null };
+  return { gerk_code: code, farmer: data.farmer, country: data.country, segments: out, ownSources, allUnits, bordersMap, rowState, typedState, rowValues, pickedRow: null };
 }
 
 // Re-applies §3.6's confirmed/typed override for one segment's P2O5/K2O
@@ -509,11 +738,14 @@ function refreshRow(rowId) {
   const entry = current.segments.find(s => s.rowId === rowId);
   if (rv) {
     const savedShares = saved?.sources?.length ? saved.sources.map(x => ({ id: x.source_id, pct: x.share })) : null;
-    rv.shares = savedShares || defaultShares(rv.target, current.ownSources);
+    const scored = scoreTargetFull(rv.target, current.allUnits, current.bordersMap);
+    rv.shares = savedShares || ownOnlyShares(scored.shares);
     rv.edited = !!savedShares;
     rv.confirmed = !!saved?.confirmed;
-    for (const el of ELEMENTS) rv.values[el.key] = rv.situation === 'S3' && !savedShares ? null : baseValue(el.key, rv.target, current.ownSources, rv.situation, savedShares);
+    rv.provenance = scored.provenance;
+    for (const el of ELEMENTS) rv.values[el.key] = savedShares ? valueFromShares(el.key, savedShares, current.ownSources) : (scored.value[el.key] ?? null);
     if (entry) {
+      entry.provenance = rv.provenance;
       entry.edited = rv.edited; entry.confirmed = rv.confirmed;
       const seedId = entry.role === 'group' ? rowId : entry.label;
       for (const el of ELEMENTS) entry.values[el.key] = finalizeValue(current.gerk_code, seedId, el.key, rv.values[el.key], current.typedState);
@@ -549,7 +781,7 @@ async function saveRowFormula(rowId, shares) {
   const { error } = await supabase.from('predict_row_formula').upsert({
     gerk_id: current.gerk_code, row_id: rowId, kind: 'mix',
     sources: scaled.map(s => ({ source_id: s.id, share: s.pct })),
-    level: 1, factors: FACTOR, updated_by: uid, updated_at: new Date().toISOString(),
+    level: 1, factors: MODEL.v2.factor, updated_by: uid, updated_at: new Date().toISOString(),
   }, { onConflict: 'gerk_id,row_id' });
   if (error) { alert('Napaka pri shranjevanju: ' + error.message); return false; }
   current.rowState.set(rowId, { ...(current.rowState.get(rowId) || {}), sources: scaled.map(s => ({ source_id: s.id, share: s.pct })) });
@@ -968,8 +1200,12 @@ function renderMatrixRow(r, sources) {
   const rowClasses = [!isMember ? 'predict-row--pick' : '', picked ? 'predict-row--hl' : '', locked ? 'predict-row--lock' : ''].filter(Boolean).join(' ');
   const label = isMember ? `${esc(rowLabel(`G:${r.group_id}`))} - ${esc(r.label)}` : esc(rowLabel(r.rowId));
   const pickAttr = isMember ? '' : ` data-action="predict-pick-row" data-row="${esc(r.rowId)}"`;
+  // The matrix only has columns for this GERK's own sources (see file
+  // header) — the full mix (which can include cross-GERK sources, e.g.
+  // "2% 12588 (311 m)") is still visible on hover so it isn't silently lost.
+  const titleAttr = !isMember && rv?.provenance ? ` title="${esc(rv.provenance)}"` : '';
   const confirmCell = `<td class="predict-ok"><label class="predict-cb"><input type="checkbox" data-action="predict-row-confirm" data-row="${esc(r.rowId)}" ${locked ? 'checked' : ''}></label></td>`;
-  return `<tr class="${rowClasses}"${pickAttr}><td>${label}</td>${cells}${confirmCell}</tr>`;
+  return `<tr class="${rowClasses}"${pickAttr}><td${titleAttr}>${label}</td>${cells}${confirmCell}</tr>`;
 }
 
 // ── Values table ─────────────────────────────────────────────
