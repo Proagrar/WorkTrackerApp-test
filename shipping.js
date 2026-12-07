@@ -276,16 +276,17 @@ function statusStepperSvg(label) {
 }
 
 function orderStatusLabel(order) {
-  // Plan/V delu: nothing sampling-related to show yet — the order's own
-  // status IS the status. Izdan Račun is treated like Izvedeno (invoicing
-  // can happen before or after sampling wraps up, doesn't gate it).
-  if (order.status !== 'Izvedeno' && order.status !== 'Izdan Račun') return order.status;
+  // Plan: nothing sampling-related to show yet — the order's own status IS
+  // the status. Unlike V delu below, a Plan order never has real segments
+  // yet (they're only created once the order moves into V delu), so there's
+  // nothing to gain from running the pipeline check for it.
+  if (order.status === 'Plan') return order.status;
   // A segment marked "ne vzorčimo" never gets a box/result and shouldn't
   // hold the whole order back — it's excluded from the pipeline entirely
   // (Matej, 2026-11-06): "Analiza prejeta" only needs every SAMPLED
   // segment to have a result, not literally every segment on the order.
   const segs = allSegments(order).filter(s => !segmentSkipped(s));
-  if (!segs.length) return 'Izvedeno';
+  if (!segs.length) return order.status;
   const n = segs.length;
   const results = segs.filter(segmentHasResult).length;
   if (results === n) return 'Analiza prejeta';
@@ -294,7 +295,14 @@ function orderStatusLabel(order) {
   if (sent === n) return 'Poslani';
   const boxed = segs.filter(segmentBoxed).length;
   if (boxed > 0) return 'Paket v pripravi';
-  return 'Izvedeno';
+  // Nothing boxed/sent/resulted yet — the order's own status stands, but a
+  // multi-day sampling run often has already-sampled segments on a work
+  // order that's still "V delu" overall (remaining GERKs not done yet) —
+  // those need to show up here too, not just once the WHOLE order wraps up
+  // (Matej, 2026-12-07: had segments ready to box/send that were invisible
+  // because their order wasn't "Izvedeno" yet). Izdan Račun reads as
+  // Izvedeno (invoicing doesn't gate the sampling pipeline either way).
+  return order.status === 'Izdan Račun' ? 'Izvedeno' : order.status;
 }
 
 // Invoice/payment status (Matej, 2026-11-09) — a second, independent line
@@ -1221,14 +1229,26 @@ async function assignSegmentToBox(segId, boxId) {
   renderBoxesList();
 }
 
-// Next free "BOXn" — suggested as the prompt's default, not forced (Matej,
-// 2026-11-19 still typed it by hand and got two boxes both named "BOX1").
+// Next free "BoxN_ddmmyyyy" for today — suggested as the prompt's default,
+// not forced (Matej, 2026-11-19 still typed it by hand and got two boxes
+// both named "BOX1"). Numbering resets daily by construction: it only
+// counts existing boxes whose label already carries *today's* date suffix,
+// so the first box made on a new day always starts back at 1 (Matej,
+// 2026-12-07).
+function todayDDMMYYYY() {
+  const d = new Date();
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  return `${dd}${mm}${d.getFullYear()}`;
+}
 function suggestBoxLabel() {
+  const dateSuffix = todayDDMMYYYY();
+  const re = new RegExp(`^Box(\\d+)_${dateSuffix}$`, 'i');
   const max = boxes.reduce((m, b) => {
-    const n = /^BOX(\d+)$/i.exec((b.label || '').trim())?.[1];
+    const n = re.exec((b.label || '').trim())?.[1];
     return n ? Math.max(m, parseInt(n, 10)) : m;
   }, 0);
-  return `BOX${max + 1}`;
+  return `Box${max + 1}_${dateSuffix}`;
 }
 
 async function createBox(label) {

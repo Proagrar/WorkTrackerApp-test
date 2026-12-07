@@ -1,6 +1,6 @@
 # Funkcionalnosti po vlogah
 
-Stanje: **v4.196** (2026-12-05)
+Stanje: **v4.197** (2026-12-07)
 
 ## Vloge
 
@@ -99,7 +99,8 @@ Vse zgoraj, in dodatno:
 - Status naročila sledi celotnemu poteku: V delu → Izvedeno → Paket v pripravi → Poslani → Delno prejeta analiza → Analiza prejeta; privzeti filter ob odprtju zavihka: V delu + Izvedeno + Paket v pripravi + Delno prejeta analiza + Analiza prejeta (večstopenjski izbirnik, enak principu pri Delovnih nalogih) — »V delu« dodan, da je nalog viden tudi, če je treba delno zaračunati delo, ki še ni v celoti izvedeno. Dokler je datum pošiljanja še danes, se namesto "Poslani"/"Poslano" prikaže "Se pošlje danes" (velja za nalog, segment in pošiljko) — od jutri naprej spet "Poslani"/"Poslano", brez posega; filtriranje po statusu ni prizadeto
 - Rdeča oznaka »⚠ Ni rezultata analize« pri vzorcih, ki se vzorčijo, a še nimajo rezultata in še niso poslani v laboratorij (pri že poslanih oznake ni); segment, označen »ne vzorčimo«, ne šteje proti statusu »Analiza prejeta«
 - Škatla se zaključi in pošlje (vpraša za dejanski datum pošiljanja — lahko včeraj ali jutri, ne nujno danes); natisljiv seznam vsebine škatle (Nalog + Segment, v angleščini, ena škatla na svojem listu za tiskanje); DPD sledilna številka na vsaki škatli
-- Nova škatla predlaga naslednje prosto ime »BOXn« in ne dovoli imena, ki že obstaja
+- Nova škatla predlaga naslednje prosto ime »BoxN_ddmmyyyy« (številčenje se dnevno resetira) in ne dovoli imena, ki že obstaja
+- Seznam segmentov za pošiljanje zdaj po statusu (Paket v pripravi/Poslani/Delno ali v celoti prejeta analiza) prikazuje tudi segmente iz naročil, ki še niso v celoti zaključena (»V delu«) — en delno narejen nalog lahko že ima nekaj segmentov pripravljenih za pošiljanje, drugi pa še ne
 - Segmenti: iskalnik v treh ločenih poljih (Segment/GERK/Stranka, da se številke ne prekrivajo); checkbox »Skrij že v pošiljki«; stolpec »Datum pošiljke« (kdaj je bila pošiljka dejansko poslana), filtriran z lastnim »od/do« datumskim filtrom; stolpec »Stanje vzorca« (Ni v pošiljki/V pošiljki/Poslano/Analiza prejeta — stanje TEGA segmenta), ločeno od stolpca »Status«, ki je agregiran status celotnega naloga (en segment z rezultatom lahko naloga premakne na »Delno prejeta analiza«, čeprav je drug segment istega naloga sam zase šele poslan); bulk dejanja (vzorčenje/pošiljka za več označenih segmentov) po izvedbi odznačijo izbor
 - Pošiljke: checkboxi + »izberi vse«; ob izbiri dva izvoza — preprost CSV (Order/Segment, angleško) in »Eurofins izvoz« (pravi .xlsx po predlogi za laboratorij); ime datoteke obeh izvozov privzeto vsebuje datum pošiljke (sent_at), ne datuma izvoza — pri več izbranih pošiljkah se uporabi najnovejši od njihovih datumov
 - Iskanje najde nalog tudi po GERK kodi, čeprav GERK ni prikazan kot svoj stolpec v tabeli
