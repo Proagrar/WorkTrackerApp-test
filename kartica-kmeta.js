@@ -231,11 +231,13 @@ function renderCustomerInfo() {
     : '';
 
   els.customerInfo.innerHTML = `
-    <div class="kartica-customer-info-head">
-      <h2 class="kartica-customer-info-name">${esc(customerName(customer))}</h2>
-      <button type="button" class="btn btn-ghost btn-sm" data-action="edit-customer">✎ Uredi</button>
+    <div class="kartica-customer-info-main">
+      <div class="kartica-customer-info-head">
+        <h2 class="kartica-customer-info-name">${esc(customerName(customer))}</h2>
+        <button type="button" class="btn btn-ghost btn-sm" data-action="edit-customer">✎ Uredi</button>
+      </div>
+      ${lines.length ? lines.map(l => `<p class="kartica-customer-info-row">${esc(l)}</p>`).join('') : `<p class="kartica-empty-note">Ni dodatnih podatkov.</p>`}
     </div>
-    ${lines.length ? lines.map(l => `<p class="kartica-customer-info-row">${esc(l)}</p>`).join('') : `<p class="kartica-empty-note">Ni dodatnih podatkov.</p>`}
     <div class="kartica-decl-box">
       ${declStatusHtml}
       <div class="kartica-decl-link-row">

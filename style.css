@@ -3924,6 +3924,8 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
   box-shadow: var(--shadow-sm); overflow: hidden;
 }
 .kartica-quad--customer { padding: var(--space-6) var(--space-7); overflow-y: auto; }
+#karticaCustomerInfo { display: flex; gap: var(--space-6); align-items: flex-start; height: 100%; }
+.kartica-customer-info-main { flex: 1 1 auto; min-width: 0; }
 /* Leaflet's own stylesheet puts its controls/panes at z-index 400-1000;
    without a stacking context of its own here, those values compare
    directly against page-level z-indexes (e.g. .modal-backdrop's 200) and
@@ -3943,14 +3945,18 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
    quadrant, next to the basic contact data (Matej, 2026-12-07: avoid the
    detour to Seznam strank just to generate/copy a link for the farmer
    already open here). */
-.kartica-decl-box { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border-light); }
+.kartica-decl-box { flex: 0 0 240px; padding-left: var(--space-6); border-left: 1px solid var(--border-light); align-self: stretch; }
 .kartica-decl-status { display: block; font-size: .8125rem; font-weight: 600; margin-bottom: var(--space-3); }
 .kartica-decl-status--yes { color: var(--success); }
 .kartica-decl-status--no { color: var(--text-secondary); font-weight: 500; }
 .kartica-decl-link-row { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
-.kartica-decl-link-row .field-select { flex: 0 0 140px; }
-.kartica-decl-link-row .field-input { height: 34px; font-size: .8125rem; }
+.kartica-decl-link-row .field-input,
+.kartica-decl-link-row .field-select { flex: 1 1 0; min-width: 0; height: 34px; font-size: .8125rem; }
 .kartica-decl-link-row .btn { flex-shrink: 0; }
+/* Narrow side column (see #karticaCustomerInfo) — select/button stacked,
+   not side by side, so "Ustvari povezavo" has room to read. */
+.kartica-decl-box > .kartica-decl-link-row { flex-direction: column; align-items: stretch; }
+.kartica-decl-box > .kartica-decl-link-row .field-select { width: 100%; }
 
 .kartica-has-title { cursor: help; text-decoration: underline dotted var(--border); text-underline-offset: 3px; }
 
