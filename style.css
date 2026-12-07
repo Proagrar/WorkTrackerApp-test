@@ -3939,6 +3939,21 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 
 .kartica-map { width: 100%; height: 100%; }
 
+/* Deklaracija status + "Ustvari povezavo"/"Kopiraj" — in the customer info
+   quadrant, next to the basic contact data (Matej, 2026-12-07: avoid the
+   detour to Seznam strank just to generate/copy a link for the farmer
+   already open here). */
+.kartica-decl-box { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border-light); }
+.kartica-decl-status { display: block; font-size: .8125rem; font-weight: 600; margin-bottom: var(--space-3); }
+.kartica-decl-status--yes { color: var(--success); }
+.kartica-decl-status--no { color: var(--text-secondary); font-weight: 500; }
+.kartica-decl-link-row { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
+.kartica-decl-link-row .field-select { flex: 0 0 140px; }
+.kartica-decl-link-row .field-input { height: 34px; font-size: .8125rem; }
+.kartica-decl-link-row .btn { flex-shrink: 0; }
+
+.kartica-has-title { cursor: help; text-decoration: underline dotted var(--border); text-underline-offset: 3px; }
+
 .kartica-boundary-badge { display: inline-flex; align-items: center; font-size: .6875rem; font-weight: 600; padding: 3px 8px; border-radius: 20px; white-space: nowrap; }
 .kartica-boundary-badge--cona { background: var(--success-bg); color: var(--success); }
 .kartica-boundary-badge--meja { background: var(--blue-50);    color: var(--blue-800); }

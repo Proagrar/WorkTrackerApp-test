@@ -1,6 +1,6 @@
 # Funkcionalnosti po vlogah
 
-Stanje: **v4.198** (2026-12-07)
+Stanje: **v4.201** (2026-12-07)
 
 ## Vloge
 
@@ -121,7 +121,8 @@ Vse zgoraj, in dodatno:
 - **Urejanje osnovnih podatkov stranke**: gumb »✎ Uredi« odpre isti obrazec kot v »Seznam strank« (ista logika, brez podvajanja) — sprememba se takoj pozna tudi tukaj. Obrazec vključuje tudi **»Vrsta kmetije«** (Poljedelstvo / Živinoreja / Sadjarstvo in vinogradništvo / neznano) — podatek obstaja v bazi (enkratni uvoz iz Pipedrive), a je bil doslej izpolnjen samo pri manjšini strank; prikazan tudi v zgornji levi četrtini, če je nastavljen
 - **Dodajanje nove stranke** (novo, 2026-11-26): gumb »+ Dodaj stranko« poleg naslova seznama odpre isti obrazec za novo stranko kot drugod v aplikaciji; nova stranka (brez polj/nalogov) se takoj odpre in izbere, tudi če filter »Z delovnim nalogom« ostane vključen
 - **Dodajanje/urejanje/brisanje GERK-ov neposredno tukaj** (novo, 2026-11-26): gumb »+ Dodaj GERK« in ✎/🗑 na vsaki vrstici — GERK koda, ime in ha se vnesejo ročno (brez preverjanja proti uradnemu registru), brisanje je mehko (`deleted_at`, obnovljivo)
-- Seznam GERK-ov je ena vrstica na GERK s stolpci: GERK, Ime, Ha, Kultura (deklaracija), Meja (3-stanjska oznaka: **Cona vzorčenja** / **Samo uradna meja** / **Brez meje**, ista prioriteta kot SHP izvoz), **Lab. analiza** (datum zadnje, oznaka »zastarela« če starejša od 2 let), **Zadnji nalog** (status), **OneSoil** (preverjeno/ni/še ni — gumb »Preveri« je na zahtevo, nikoli samodejno)
+- Seznam GERK-ov je ena vrstica na GERK s stolpci: GERK, Ime, Ha, **Kultura** (letošnja kultura iz deklaracije — z miško nad vrednostjo se prikaže polna podrobnost: kultura naslednje leto, sorta, ozelenitev, slama, organsko gnojilo, regenerativne prakse), Meja (3-stanjska oznaka: **Cona vzorčenja** / **Samo uradna meja** / **Brez meje**, ista prioriteta kot SHP izvoz), **Lab. analiza** (datum zadnje, oznaka »zastarela« če starejša od 2 let), **Zadnji nalog** (status), **OneSoil** (preverjeno/ni/še ni — gumb »Preveri« je na zahtevo, nikoli samodejno)
+- V zgornjem delu (ob osnovnih podatkih stranke): oznaka, ali je stranka za letošnje leto že oddala deklaracijo posevkov (zelena kljukica / sivo "še ni"), ter gumba **Ustvari povezavo**/**Kopiraj** za deklaracijo (izbira Polje/Trajni nasad) — brez skoka na Seznam strank
 - Klik na vrstico ali na polje na zemljevidu ju poveže (zemljevid se približa nanj)
 - Na računalniku zavihek zapolni cel zaslon (brez omejitve na 1100 px) in brez skrolanja strani — skrola se samo seznam GERK-ov, če je treba; na telefonu/tablici se stolpci razporedijo pod sabo, stran se skrola
 - Spodaj, privzeto strnjeno: »Pretekle storitve in dokumenti« (pravi seznam delovnih nalogov in uvoženih Excel datotek laboratorija za to stranko)

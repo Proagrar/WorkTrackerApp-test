@@ -66,6 +66,8 @@ let analyticsCache = new Map();     // customer_id -> { orders, fieldAnalytics: 
 let onesoilChecking = new Set();    // field_id currently mid-check (transient UI state only)
 let customersWithOrder = new Set(); // customer_id with at least one (non-deleted) delovni_nalog
 let customerAreaTotals = new Map(); // customer_id -> real geometry-derived total ha (only for customersWithOrder — see loadKartica)
+let declLinkResult = null;          // { token, url } for a just-generated declaration link — transient, reset on customer switch
+let declLinkBusy = false;           // "Ustvari povezavo" in flight
 
 let selectedCustomerId = null;
 let selectedFieldId = null;
@@ -213,15 +215,75 @@ function renderCustomerInfo() {
   if (regionLine) lines.push(regionLine);
   if (customer.farm_type) lines.push(customer.farm_type);
 
+  const year = new Date().getFullYear();
+  // declCache only reflects this customer once selectCustomer's own fetch
+  // resolves (re-rendered then too) — undefined here just means "not known
+  // yet", shown the same as "none" until that finishes.
+  const hasDecl = (declCache.get(selectedCustomerId)?.size || 0) > 0;
+  const declStatusHtml = hasDecl
+    ? `<span class="kartica-decl-status kartica-decl-status--yes">✓ Deklaracija ${year} oddana</span>`
+    : `<span class="kartica-decl-status kartica-decl-status--no">— Deklaracija ${year} še ni oddana</span>`;
+  const linkResultHtml = declLinkResult
+    ? `<div class="kartica-decl-link-row">
+         <input type="text" class="field-input" readonly value="${esc(declLinkResult.url)}" data-action="decl-link-select">
+         <button type="button" class="btn btn-secondary btn-sm" data-action="decl-link-copy">Kopiraj</button>
+       </div>`
+    : '';
+
   els.customerInfo.innerHTML = `
     <div class="kartica-customer-info-head">
       <h2 class="kartica-customer-info-name">${esc(customerName(customer))}</h2>
       <button type="button" class="btn btn-ghost btn-sm" data-action="edit-customer">✎ Uredi</button>
     </div>
-    ${lines.length ? lines.map(l => `<p class="kartica-customer-info-row">${esc(l)}</p>`).join('') : `<p class="kartica-empty-note">Ni dodatnih podatkov.</p>`}`;
+    ${lines.length ? lines.map(l => `<p class="kartica-customer-info-row">${esc(l)}</p>`).join('') : `<p class="kartica-empty-note">Ni dodatnih podatkov.</p>`}
+    <div class="kartica-decl-box">
+      ${declStatusHtml}
+      <div class="kartica-decl-link-row">
+        <select class="field-input field-select" data-action="decl-field-type">
+          <option value="polje">Polje</option>
+          <option value="trajni_nasad">Trajni nasad</option>
+        </select>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="decl-generate-link" ${declLinkBusy ? 'disabled' : ''}>${declLinkBusy ? 'Ustvarjam…' : 'Ustvari povezavo'}</button>
+      </div>
+      ${linkResultHtml}
+    </div>`;
 
   els.customerInfo.querySelector('[data-action="edit-customer"]')
     ?.addEventListener('click', () => window.openEditCustomerModal?.(selectedCustomerId));
+  els.customerInfo.querySelector('[data-action="decl-generate-link"]')
+    ?.addEventListener('click', () => generateDeclLink(customer));
+  els.customerInfo.querySelector('[data-action="decl-link-copy"]')
+    ?.addEventListener('click', (e) => copyDeclLink(e.currentTarget));
+  els.customerInfo.querySelector('[data-action="decl-link-select"]')
+    ?.addEventListener('click', (e) => e.currentTarget.select());
+}
+
+// Same RPC/URL pattern as the "Seznam strank" modal's own "Ustvari
+// povezavo" (app.js declGenerateBtn) — duplicated rather than shared since
+// the two live in separate module files with their own state, same
+// reasoning as this file's other app.js bridges.
+async function generateDeclLink(customer) {
+  const fieldType = els.customerInfo.querySelector('[data-action="decl-field-type"]')?.value || 'polje';
+  declLinkBusy = true;
+  renderCustomerInfo();
+  const { data: token, error } = await supabase.rpc('create_field_declaration_link', {
+    p_customer_id: customer.id,
+    p_year: new Date().getFullYear(),
+    p_field_type: fieldType,
+  });
+  declLinkBusy = false;
+  if (error) { alert('Napaka pri ustvarjanju povezave: ' + error.message); renderCustomerInfo(); return; }
+  const url = new URL('deklaracija.html', location.href);
+  url.searchParams.set('token', token);
+  declLinkResult = { token, url: url.toString() };
+  renderCustomerInfo();
+}
+function copyDeclLink(btn) {
+  if (!declLinkResult) return;
+  navigator.clipboard.writeText(declLinkResult.url);
+  const original = btn.textContent;
+  btn.textContent = 'Kopirano ✓';
+  setTimeout(() => { btn.textContent = original; }, 1500);
 }
 
 // ── Per-customer analytics (lab results, work orders, documents) ────
@@ -298,6 +360,7 @@ function latestOrderForField(fieldId, analytics) {
 async function selectCustomer(customerId) {
   selectedCustomerId = customerId;
   selectedFieldId = null;
+  declLinkResult = null;
   renderCustomerList();
   renderCustomerInfo();
   closeFieldForm();
@@ -337,10 +400,33 @@ async function selectCustomer(customerId) {
   // was loading — don't render stale data over their newer selection.
   if (selectedCustomerId !== customerId) return;
 
+  renderCustomerInfo(); // re-render: declCache (checkmark) only just finished loading above
   renderFieldTable();
   renderMap();
   renderExtra();
   selectField(fields[0].id);
+}
+
+// Short "Kultura" cell + full details on hover (crop_next, variety,
+// ozelenitev/slama, organsko gnojilo, regenerativne prakse) — same
+// field_declarations row the cell itself already reads, just the fields
+// the dense table has no room to show inline.
+function declarationTooltip(decl) {
+  if (!decl) return '';
+  const yes = (v) => (v == null ? null : v ? 'Da' : 'Ne');
+  const lines = [];
+  if (decl.crop_current) lines.push(`Kultura: ${decl.crop_current}`);
+  if (decl.crop_next) lines.push(`Kultura naslednje leto: ${decl.crop_next}`);
+  if (decl.variety) lines.push(`Sorta: ${decl.variety}`);
+  if (yes(decl.green_cover)) lines.push(`Ozelenitev: ${yes(decl.green_cover)}`);
+  if (yes(decl.straw_stays)) lines.push(`Slama ostane: ${yes(decl.straw_stays)}`);
+  if (decl.expected_yield_t_per_ha != null) lines.push(`Pričakovan pridelek: ${decl.expected_yield_t_per_ha} t/ha`);
+  if (yes(decl.organic_fertilizer_used)) {
+    const detail = [decl.organic_fertilizer_type, decl.organic_fertilizer_amount != null ? `${decl.organic_fertilizer_amount} ${decl.organic_fertilizer_unit || ''}`.trim() : null].filter(Boolean).join(', ');
+    lines.push(`Organsko gnojilo: Da${detail ? ` (${detail})` : ''}`);
+  }
+  if (yes(decl.regenerative_practices)) lines.push(`Regenerativne prakse: ${yes(decl.regenerative_practices)}`);
+  return lines.join('\n');
 }
 
 // ── Dense GERK table (the main content) ──────────────────────
@@ -369,7 +455,9 @@ function renderFieldTable() {
 
   els.fieldTableBody.innerHTML = fields.map(f => {
     const st = statusMap.get(f.id)?.status || 'brez_meje';
-    const crop = declMap.get(f.id)?.crop_current || '—';
+    const decl = declMap.get(f.id);
+    const crop = decl?.crop_current || '—';
+    const cropTitle = declarationTooltip(decl);
     const latest = analytics?.fieldAnalytics.get(f.id)?.latest;
 
     let labHtml = '—';
@@ -403,7 +491,7 @@ function renderFieldTable() {
         <td>${esc(f.cadastre_id || '—')}</td>
         <td>${esc(f.name || '—')}</td>
         <td class="kartica-num">${fmtHa(resolvedHa(f))}</td>
-        <td>${esc(crop)}</td>
+        <td${cropTitle ? ` class="kartica-has-title" title="${esc(cropTitle)}"` : ''}>${esc(crop)}</td>
         <td><span class="kartica-boundary-badge ${STATUS_CLASS[st]}">${STATUS_LABEL[st]}</span></td>
         <td>${labHtml}</td>
         <td>${orderHtml}</td>
