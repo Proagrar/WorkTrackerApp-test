@@ -127,7 +127,7 @@ function getColumns(t, year, fieldType) {
 
 function yesNoSelect(key, value, t) {
   return `
-    <select class="field-select" data-key="${key}">
+    <select class="field-input field-select" data-key="${key}">
       <option value="">${t.dash}</option>
       <option value="true" ${value === true ? 'selected' : ''}>${t.yes}</option>
       <option value="false" ${value === false ? 'selected' : ''}>${t.no}</option>
@@ -136,7 +136,7 @@ function yesNoSelect(key, value, t) {
 
 function unitSelect(key, value, t) {
   return `
-    <select class="field-select" data-key="${key}">
+    <select class="field-input field-select" data-key="${key}">
       <option value="">${t.dash}</option>
       <option value="t/ha" ${value === 't/ha' ? 'selected' : ''}>t/ha</option>
       <option value="m3/ha" ${value === 'm3/ha' ? 'selected' : ''}>m3/ha</option>
