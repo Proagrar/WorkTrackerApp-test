@@ -3923,9 +3923,15 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm); overflow: hidden;
 }
-.kartica-quad--customer { padding: var(--space-6) var(--space-7); overflow-y: auto; }
-#karticaCustomerInfo { display: flex; gap: var(--space-6); align-items: flex-start; height: 100%; }
-.kartica-customer-info-main { flex: 1 1 auto; min-width: 0; }
+.kartica-quad--customer { padding: var(--space-6) var(--space-7); overflow-y: auto; container-name: kartica-customer; container-type: inline-size; }
+/* flex-wrap so the decl-box (fixed-ish width) drops to its own row instead
+   of squeezing .kartica-customer-info-main into an unreadable sliver when
+   this quad itself is narrow (e.g. a non-maximized window) — the quad can
+   shrink to any width (.kartica-quad has min-width:0), so without wrap the
+   name/contact lines and the decl-box fought over the same cramped space
+   and visually overlapped (Matej, 2026-12-09 screenshot). */
+#karticaCustomerInfo { display: flex; flex-wrap: wrap; gap: var(--space-6); align-items: flex-start; height: 100%; }
+.kartica-customer-info-main { flex: 2 1 240px; min-width: 0; }
 /* Leaflet's own stylesheet puts its controls/panes at z-index 400-1000;
    without a stacking context of its own here, those values compare
    directly against page-level z-indexes (e.g. .modal-backdrop's 200) and
@@ -3945,7 +3951,16 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
    quadrant, next to the basic contact data (Matej, 2026-12-07: avoid the
    detour to Seznam strank just to generate/copy a link for the farmer
    already open here). */
-.kartica-decl-box { flex: 0 0 240px; padding-left: var(--space-6); border-left: 1px solid var(--border-light); align-self: stretch; }
+.kartica-decl-box { flex: 1 1 220px; min-width: 0; padding-left: var(--space-6); border-left: 1px solid var(--border-light); align-self: stretch; }
+/* This quad can shrink to any width (.kartica-quad has min-width:0) — below
+   a point there isn't room for the name/contact column AND the decl-box
+   side by side even with flex-wrap's own line-breaking, so switch to a
+   stacked layout (own row, top divider instead of a left one) based on
+   this quad's own rendered width, not the viewport's. */
+@container kartica-customer (max-width: 520px) {
+  #karticaCustomerInfo { flex-direction: column; }
+  .kartica-decl-box { padding-left: 0; padding-top: var(--space-5); border-left: none; border-top: 1px solid var(--border-light); }
+}
 .kartica-decl-status { display: block; font-size: .8125rem; font-weight: 600; margin-bottom: var(--space-3); }
 .kartica-decl-status--yes { color: var(--success); }
 .kartica-decl-status--no { color: var(--text-secondary); font-weight: 500; }
