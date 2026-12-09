@@ -225,7 +225,7 @@ function renderCustomerInfo() {
     : `<span class="kartica-decl-status kartica-decl-status--no">— Deklaracija ${year} še ni oddana</span>`;
   const linkResultHtml = declLinkResult
     ? `<div class="kartica-decl-link-row">
-         <input type="text" class="field-input" readonly value="${esc(declLinkResult.url)}" data-action="decl-link-select">
+         <a href="${esc(declLinkResult.url)}" target="_blank" rel="noopener noreferrer" class="field-input kartica-decl-link" title="${esc(declLinkResult.url)}">${esc(declLinkResult.url)}</a>
          <button type="button" class="btn btn-secondary btn-sm" data-action="decl-link-copy">Kopiraj</button>
        </div>`
     : '';
@@ -256,8 +256,6 @@ function renderCustomerInfo() {
     ?.addEventListener('click', () => generateDeclLink(customer));
   els.customerInfo.querySelector('[data-action="decl-link-copy"]')
     ?.addEventListener('click', (e) => copyDeclLink(e.currentTarget));
-  els.customerInfo.querySelector('[data-action="decl-link-select"]')
-    ?.addEventListener('click', (e) => e.currentTarget.select());
 }
 
 // Same RPC/URL pattern as the "Seznam strank" modal's own "Ustvari
@@ -458,8 +456,14 @@ function renderFieldTable() {
   els.fieldTableBody.innerHTML = fields.map(f => {
     const st = statusMap.get(f.id)?.status || 'brez_meje';
     const decl = declMap.get(f.id);
-    const crop = decl?.crop_current || '—';
     const cropTitle = declarationTooltip(decl);
+    // decl can exist (farmer submitted the declaration for this field) even
+    // when crop_current itself was left blank — show the checkmark off
+    // `decl` truthy, not off the crop name, so "nothing visible" never hides
+    // that other data on this field actually was filled in.
+    const crop = decl
+      ? `<span class="kartica-decl-filled-mark" title="Deklaracija izpolnjena za to polje">✓</span>${esc(decl.crop_current || 'Izpolnjeno')}`
+      : '—';
     const latest = analytics?.fieldAnalytics.get(f.id)?.latest;
 
     let labHtml = '—';
@@ -493,7 +497,7 @@ function renderFieldTable() {
         <td>${esc(f.cadastre_id || '—')}</td>
         <td>${esc(f.name || '—')}</td>
         <td class="kartica-num">${fmtHa(resolvedHa(f))}</td>
-        <td${cropTitle ? ` class="kartica-has-title" title="${esc(cropTitle)}"` : ''}>${esc(crop)}</td>
+        <td${cropTitle ? ` class="kartica-has-title" title="${esc(cropTitle)}"` : ''}>${crop}</td>
         <td><span class="kartica-boundary-badge ${STATUS_CLASS[st]}">${STATUS_LABEL[st]}</span></td>
         <td>${labHtml}</td>
         <td>${orderHtml}</td>

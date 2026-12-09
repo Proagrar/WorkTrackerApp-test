@@ -3960,6 +3960,11 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 
 .kartica-has-title { cursor: help; text-decoration: underline dotted var(--border); text-underline-offset: 3px; }
 
+.kartica-decl-link { display: inline-flex; align-items: center; color: var(--blue-600, #2563eb); text-decoration: none; cursor: pointer; }
+.kartica-decl-link:hover { text-decoration: underline; }
+
+.kartica-decl-filled-mark { color: var(--success); font-weight: 700; margin-right: 4px; cursor: help; }
+
 .kartica-boundary-badge { display: inline-flex; align-items: center; font-size: .6875rem; font-weight: 600; padding: 3px 8px; border-radius: 20px; white-space: nowrap; }
 .kartica-boundary-badge--cona { background: var(--success-bg); color: var(--success); }
 .kartica-boundary-badge--meja { background: var(--blue-50);    color: var(--blue-800); }
