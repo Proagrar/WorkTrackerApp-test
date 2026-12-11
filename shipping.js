@@ -1235,11 +1235,13 @@ async function assignSegmentToBox(segId, boxId) {
 // counts existing boxes whose label already carries *today's* date suffix,
 // so the first box made on a new day always starts back at 1 (Matej,
 // 2026-12-07).
-function todayDDMMYYYY() {
-  const d = new Date();
+function ddmmyyyy(d) {
   const dd = String(d.getDate()).padStart(2, '0');
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   return `${dd}${mm}${d.getFullYear()}`;
+}
+function todayDDMMYYYY() {
+  return ddmmyyyy(new Date());
 }
 function suggestBoxLabel() {
   const dateSuffix = todayDDMMYYYY();
@@ -1247,6 +1249,28 @@ function suggestBoxLabel() {
   const max = boxes.reduce((m, b) => {
     const n = re.exec((b.label || '').trim())?.[1];
     return n ? Math.max(m, parseInt(n, 10)) : m;
+  }, 0);
+  return `Box${max + 1}_${dateSuffix}`;
+}
+
+// A box's auto-generated label carries the date it was OPENED, but it
+// often actually leaves on a different day (the whole reason
+// promptSendDate lets you pick a real date instead of always "today" —
+// see its own comment) — "Box1_11122026" shipped two days later than its
+// name suggests is exactly the mix-up Matej flagged (2026-12-11). Once a
+// box is actually sent, re-stamp its auto-pattern label with the real
+// sent date so the name always matches reality. Only touches labels still
+// matching the "BoxN_ddmmyyyy" auto-pattern — a box Matej renamed by hand
+// is left exactly as he typed it.
+function relabelBoxForSendDate(box, sentAtIso) {
+  const m = /^(Box\d+)_\d{8}$/i.exec((box.label || '').trim());
+  if (!m) return box.label;
+  const dateSuffix = ddmmyyyy(new Date(sentAtIso));
+  const re = new RegExp(`^Box(\\d+)_${dateSuffix}$`, 'i');
+  const max = boxes.reduce((mx, b) => {
+    if (b.id === box.id) return mx;
+    const n = re.exec((b.label || '').trim())?.[1];
+    return n ? Math.max(mx, parseInt(n, 10)) : mx;
   }, 0);
   return `Box${max + 1}_${dateSuffix}`;
 }
@@ -1332,11 +1356,13 @@ async function handleBoxRowClick(e) {
     if (!confirm(`Zaključiti in poslati pošiljko "${box.label}" (${n} vzorcev skupaj, lahko iz več naročil) laboratoriju?`)) return;
     const sentAt = await promptSendDate(new Date().toISOString().slice(0, 10));
     if (sentAt == null) return;
+    const newLabel = relabelBoxForSendDate(box, sentAt);
     const { data: { user } } = await supabase.auth.getUser();
-    const { error } = await supabase.from('sample_boxes').update({ status: 'Poslano', sent_at: sentAt, sent_by: user?.id ?? null }).eq('id', box.id);
+    const { error } = await supabase.from('sample_boxes').update({ status: 'Poslano', sent_at: sentAt, sent_by: user?.id ?? null, label: newLabel }).eq('id', box.id);
     if (error) { alert('Napaka: ' + error.message); return; }
     box.status = 'Poslano';
     box.sent_at = sentAt;
+    box.label = newLabel;
     for (const o of orders) for (const g of (o.delovni_nalogi_gerki || [])) for (const s of (g.delovni_nalogi_vzorci || [])) {
       if (s.box_id === box.id) s.sample_boxes = box;
     }

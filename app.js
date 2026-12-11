@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.205';
+const APP_VERSION = 'v4.206';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -50,6 +50,7 @@ let workOrdersLoaded = false;
 let workOrderCenterPoints  = {}; // work_order_id -> {lat, lng}, from get_work_orders_center_points
 let workOrderDurations     = {}; // work_order_id -> total logged minutes, from get_work_orders_durations
 let workOrderCompletedGerks = {}; // work_order_id -> Set(gerk_code) marked completed, from get_work_orders_completed_gerks
+let workOrderLandUseTags   = {}; // customer_id -> 'polje' | 'trajni_nasad' (dominant, by ha), from customer_land_use_tag
 let customers        = [];
 let operatorsList    = [];
 
@@ -1628,8 +1629,7 @@ function renderSamplesSection(samples, gerkId, gerkCode) {
                 <option value="">Vzorčenje…</option>
                 ${SAMPLE_ACTIONS.map(a => `<option value="${escHtml(a)}">${escHtml(a)}</option>`).join('')}
               </select>
-              <select class="wlg-new-sample-input" data-role="new-globina">
-                <option value="">Globina…</option>
+              <select class="wlg-new-sample-input" data-role="new-globina" multiple size="3" title="Ctrl/Cmd+klik za izbiro več globin, če je ta segment vzorčen na več globinah hkrati">
                 ${SAMPLE_DEPTHS.map(d => `<option value="${d}">${d} cm</option>`).join('')}
               </select>
               <input type="text" class="wlg-new-sample-input" data-role="new-comment" placeholder="Opomba" maxlength="200">
@@ -3485,34 +3485,67 @@ function toggleAddSampleForm(wrap, open) {
 // here too, not auto-numbered — the lab's own numbering doesn't follow
 // a simple next-integer sequence, so guessing one just meant it had to
 // be corrected by hand anyway.
+// Globina is multi-select: picking more than one depth means this one
+// segment is physically sampled twice (e.g. 0-30cm and 30-60cm at the
+// same spot) — two real samples for the lab, so two rows. A bare segment
+// number ("14700") stays bare for the normal single-depth case; only once
+// there's genuinely more than one sample sharing it does each row's
+// sample_no get suffixed with its own depth ("14700_30", "14700_60") —
+// uvoz_lab_rezultatov matches lab results back to a sample purely by
+// sample_no, globally, and refuses to auto-match when more than one
+// sample shares a number, so two same-numbered rows would silently need
+// manual relinking for every such pair (Matej, 2026-12-11).
+function sampleNoForDepth(base, depth, multiple) {
+  return multiple ? `${base}_${depth}` : base;
+}
+
 async function addSample(btn) {
   const wrap  = btn.closest('.wlg-add-sample-wrap');
   const gerkId = wrap.dataset.gerkId;
-  const sampleNo  = wrap.querySelector('[data-role="new-sample-no"]').value.trim();
+  const sampleNoBase = wrap.querySelector('[data-role="new-sample-no"]').value.trim();
   const vzorcenje = wrap.querySelector('[data-role="new-vzorcenje"]').value || null;
-  const globina   = wrap.querySelector('[data-role="new-globina"]').value;
+  const depths = Array.from(wrap.querySelector('[data-role="new-globina"]').selectedOptions).map(o => parseInt(o.value, 10));
   const comment   = wrap.querySelector('[data-role="new-comment"]').value.trim() || null;
-  if (!sampleNo) { showFormError('Vpišite št. segmenta.'); return; }
+  if (!sampleNoBase) { showFormError('Vpišite št. segmenta.'); return; }
 
   const gerk = (currentDetailWorkOrder.delovni_nalogi_gerki || []).find(g => g.id === gerkId);
   const existing = gerk?.delovni_nalogi_vzorci || [];
+
+  const multiple = depths.length > 1;
+  const newRows = (depths.length ? depths : [null]).map(depth => ({
+    delovni_nalog_gerk_id: gerkId,
+    sample_no: sampleNoForDepth(sampleNoBase, depth, multiple),
+    sampling_note: vzorcenje,
+    sampling_depth_cm: depth,
+    comment,
+  }));
+
+  // "Found out later" case (Matej, 2026-12-11): a single-depth sample for
+  // this exact segment number already exists, and we're now adding (an)
+  // other depth(s) for the same spot. Rename that earlier bare row to
+  // carry its own depth suffix too, so the pair ends up unambiguous
+  // ("14700_30" + "14700_60") instead of one bare and one suffixed.
+  const bareExisting = multiple ? existing.find(s => s.sample_no === sampleNoBase) : null;
+  if (bareExisting) {
+    if (!bareExisting.sampling_depth_cm) {
+      showFormError(`Segment "${sampleNoBase}" že obstaja, a nima nastavljene globine — najprej mu nastavi globino v tabeli spodaj, šele nato lahko dodaš še eno globino za isti segment.`);
+      return;
+    }
+    const renamedTo = sampleNoForDepth(sampleNoBase, bareExisting.sampling_depth_cm, true);
+    const { error: renameError } = await supabase.from('delovni_nalogi_vzorci').update({ sample_no: renamedTo }).eq('id', bareExisting.id);
+    if (renameError) { showFormError('Napaka pri preimenovanju obstoječega segmenta: ' + renameError.message); return; }
+    bareExisting.sample_no = renamedTo;
+  }
 
   btn.disabled = true;
   try {
     const { data, error } = await supabase
       .from('delovni_nalogi_vzorci')
-      .insert({
-        delovni_nalog_gerk_id: gerkId,
-        sample_no: sampleNo,
-        sampling_note: vzorcenje,
-        sampling_depth_cm: globina ? parseInt(globina, 10) : null,
-        comment,
-      })
-      .select('id, sample_no, sampling_date, sending_date, sampling_note, sending_note, sampling_depth_cm, area_ha, comment')
-      .single();
+      .insert(newRows)
+      .select('id, sample_no, sampling_date, sending_date, sampling_note, sending_note, sampling_depth_cm, area_ha, comment');
     if (error) throw error;
 
-    gerk.delovni_nalogi_vzorci = [...existing, data];
+    gerk.delovni_nalogi_vzorci = [...existing, ...data];
     toggleAddSampleForm(wrap, false);
     await loadDetailForDate();
   } catch (e) {
@@ -3769,6 +3802,13 @@ function exportOrderGerksToKml() {
   const codes = [...new Set((currentDetailWorkOrder?.delovni_nalogi_gerki || []).map(g => g.gerk_code))];
   if (!codes.length) return;
 
+  // OneSoil's own KML import maps the placemark <name> straight onto its
+  // "Field name" — a bare GERK code (e.g. "462753") is unreadable once
+  // several customers' fields sit side by side in the same OneSoil
+  // workspace, so suffix every name with the customer's own naziv.
+  const customerName = (currentDetailWorkOrder?.customers?.naziv || currentDetailWorkOrder?.customers?.company_name || '').trim();
+  const nameSuffix = customerName ? ` ${customerName}` : '';
+
   const features = [];
   const skipped = [];
   for (const code of codes) {
@@ -3782,7 +3822,7 @@ function exportOrderGerksToKml() {
         const geojson = layerGeometry(layer);
         if (!geojson) return;
         any = true;
-        features.push({ name: entry.shapes.length > 1 ? `${code} (${i + 1})` : code, geojson });
+        features.push({ name: `${code}${entry.shapes.length > 1 ? ` (${i + 1})` : ''}${nameSuffix}`, geojson });
       });
       if (!any) skipped.push(code);
     } else if (entry?.zoneLayers?.length) {
@@ -3790,7 +3830,7 @@ function exportOrderGerksToKml() {
         const geojson = layerGeometry(layer);
         if (!geojson) continue;
         const label = layer.getTooltip?.()?.getContent() || '';
-        features.push({ name: `${code} · ${label}`.trim(), geojson });
+        features.push({ name: `${code} · ${label}${nameSuffix}`.trim(), geojson });
       }
     } else {
       skipped.push(code);
@@ -4652,6 +4692,20 @@ function cancelKmlImport() {
   woImportZonesForm.hidden = true;
 }
 
+// supabase.functions.invoke()'s own error for a non-2xx response is a
+// generic "Edge Function returned a non-2xx status code" — it never reads
+// the response body, even though every onesoil-* function replies with a
+// specific, Slovenian-language {error: "..."} JSON for exactly this
+// reason. Unwraps that real body (error.context is the raw Response),
+// falling back to the generic message only if the body isn't JSON.
+async function edgeFunctionErrorMessage(error) {
+  try {
+    const body = await error.context.json();
+    if (body?.error) return body.error;
+  } catch {}
+  return error.message || String(error);
+}
+
 // Fetches a GERK's zone geometry + VRA productivity straight from OneSoil
 // (onesoil-fetch-segmentation Edge Function) instead of a manual KML
 // export/upload — feeds the exact same pendingKmlImports/confirm flow as
@@ -4671,7 +4725,7 @@ async function onOneSoilImportClick() {
     const { data, error } = await supabase.functions.invoke('onesoil-fetch-segmentation', {
       body: { gerk_code: gerkCode, field_id: existingGerk?.field_id || null },
     });
-    if (error) throw error;
+    if (error) throw new Error(await edgeFunctionErrorMessage(error));
     if (data?.error) throw new Error(data.error);
     if (!data?.segments?.length) throw new Error('OneSoil ni vrnil con.');
 
@@ -6328,7 +6382,7 @@ async function loadWorkOrders() {
       <p>Nalaganje...</p>
     </div>`;
 
-  const [{ data, error }, { data: centerPoints }, { data: durations }, { data: completedGerks }] = await Promise.all([
+  const [{ data, error }, { data: centerPoints }, { data: durations }, { data: completedGerks }, { data: landUseTags }] = await Promise.all([
     supabase
       .from('delovni_nalogi')
       .select('*, customers(naziv, company_name, minimax_customer_id, vat_number, country), profiles(full_name), delovni_nalogi_gerki(id, gerk_code, kolicina_ha, lokacija, tip_lab_analize, field_id, fields(name), delovni_nalogi_vzorci(id, sample_no, sampling_date, sending_date, sampling_note, sending_note, sampling_depth_cm, area_ha, comment))')
@@ -6342,6 +6396,9 @@ async function loadWorkOrders() {
     // Same batching reasoning, for the GERKI/Št. seg. "done/total" counts
     // — see get_work_orders_completed_gerks.
     supabase.rpc('get_work_orders_completed_gerks'),
+    // Dominant land-use (polje/trajni_nasad) per customer, for the 🌾/🍇🍎
+    // tag column — see customer_land_use_tag view.
+    supabase.from('customer_land_use_tag').select('customer_id, dominant_type'),
   ]);
 
   if (error) {
@@ -6359,6 +6416,9 @@ async function loadWorkOrders() {
   for (const r of (completedGerks || [])) {
     (workOrderCompletedGerks[r.work_order_id] ??= new Set()).add(r.gerk_code);
   }
+  workOrderLandUseTags = Object.fromEntries(
+    (landUseTags || []).map(t => [t.customer_id, t.dominant_type])
+  );
   workOrders = data ?? [];
   workOrdersLoaded = true;
   // Only re-fetch if the map overview was already opened at least once
@@ -6382,6 +6442,15 @@ function filteredWorkOrders() {
     const stranka = wo.customers?.naziv || wo.customers?.company_name || '';
     return stranka.toLowerCase().includes(q);
   });
+}
+
+// 🌾/🍇🍎 dominant land-use tag for the Stranka column — see
+// customer_land_use_tag view/njiva-vs-trajni_nasad grouping agreed with
+// Matej 2026-12-11.
+function landUseTagCellHtml(type) {
+  if (type === 'polje') return `<span class="wo-c-tag" title="Pretežno polje (po ha)">🌾</span>`;
+  if (type === 'trajni_nasad') return `<span class="wo-c-tag" title="Pretežno trajni nasad (po ha)">🍇🍎</span>`;
+  return `<span class="wo-c-tag"></span>`;
 }
 
 function workOrderTotalHa(wo) {
@@ -6457,6 +6526,7 @@ function renderWorkOrders() {
       stevilka:     wo.stevilka,
       vnos:         wo.ustvarjen,
       stranka:      wo.customers?.naziv || wo.customers?.company_name || '—',
+      landUseTag:   workOrderLandUseTags[wo.stranka_id] || null,
       totalMinutes: workOrderDurations[wo.id] || 0,
       gerkCount:    gerks.length,
       completedGerkCount,
@@ -6478,7 +6548,10 @@ function renderWorkOrders() {
       ${WO_SORT_COLUMNS.map(col => {
         const active = woSortKey === col.key;
         const arrow  = active ? (woSortDir === 'asc' ? ' ▲' : ' ▼') : '';
-        return `<button type="button" class="wo-th${col.center ? ' wo-th-center' : ''}${active ? ' wo-th--active' : ''}" data-sort="${col.key}">${col.label}${arrow}</button>`;
+        const btn = `<button type="button" class="wo-th${col.center ? ' wo-th-center' : ''}${active ? ' wo-th--active' : ''}" data-sort="${col.key}">${col.label}${arrow}</button>`;
+        // Static, non-sortable tag column right after Stranka — not a
+        // real sort key, so it can't just be another WO_SORT_COLUMNS entry.
+        return col.key === 'stranka' ? btn + `<span class="wo-th wo-th-center wo-c-tag" title="Tip kmetije (pretežno polje/trajni nasad, po ha)"></span>` : btn;
       }).join('')}
       <span class="wo-th wo-th-center wo-c-maps" title="Zemljevid">📍</span>
     </div>`;
@@ -6497,6 +6570,7 @@ function renderWorkOrders() {
         <span class="lc-date">${escHtml(r.stevilka)}</span>
         <span class="wo-c-vnos">${fmtSampleDate(r.vnos)}</span>
         <span class="wo-c-stranka">${escHtml(r.stranka)}</span>
+        ${landUseTagCellHtml(r.landUseTag)}
         <span class="wo-c-duration">${r.totalMinutes > 0 ? fmtHM(r.totalMinutes) : '—'}</span>
         <span class="wo-c-gerki" title="${r.completedGerkCount} od ${r.gerkCount} GERK-ov oddelanih (Start + Konec)">${r.gerkCount ? `${r.completedGerkCount}/${r.gerkCount}` : '—'}</span>
         <span class="wo-c-segmenti" title="${r.completedSegCount} od ${r.segCount} segmentov na oddelanih GERK-ih">${r.segCount ? `${r.completedSegCount}/${r.segCount}` : '—'}</span>
@@ -7016,8 +7090,14 @@ async function confirmWoLabTemplateExport() {
     const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
     ws['!cols'] = header.map((_, i) => ({ wch: i === 0 ? 14 : i === 2 ? 22 : 16 }));
     XLSX.utils.book_append_sheet(wb, ws, 'TABELA KULTURE');
-    const typeLabel = type === 'polje' ? 'polja' : 'trajni_nasad';
-    XLSX.writeFile(wb, `tabela_kulture_${country.toLowerCase()}_${typeLabel}_${todayISO()}.xlsx`);
+    // Filename names the customer, not the country/tip variant (Matej,
+    // 2026-12-11: "tabela_kulture_imestranke_datum") — selected orders are
+    // almost always all one customer's; the rare multi-customer export
+    // falls back to a count rather than silently picking just the first.
+    const customerNames = [...new Set(orders.map(wo => (wo.customers?.naziv || wo.customers?.company_name || '').trim()).filter(Boolean))];
+    const customerSlug = (customerNames.length === 1 ? customerNames[0] : customerNames.length > 1 ? `${customerNames.length}_strank` : 'stranka')
+      .replace(/[^\w.-]+/g, '_');
+    XLSX.writeFile(wb, `tabela_kulture_${customerSlug}_${todayISO()}.xlsx`);
     closeWoLabTemplateModal();
   } catch (err) {
     alert('Napaka pri izvozu: ' + (err.message || err));
@@ -7381,7 +7461,7 @@ async function onNewOneSoilImportClick() {
     const { data, error } = await supabase.functions.invoke('onesoil-fetch-segmentation', {
       body: { gerk_code: gerkCode, field_id: null },
     });
-    if (error) throw error;
+    if (error) throw new Error(await edgeFunctionErrorMessage(error));
     if (data?.error) throw new Error(data.error);
     if (!data?.segments?.length) throw new Error('OneSoil ni vrnil con.');
 

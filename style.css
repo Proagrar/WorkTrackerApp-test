@@ -577,7 +577,7 @@ input, select, textarea { font-family: inherit; }
    of its own 1fr, while GERKI got the 1fr meant for Stranka. */
 .wo-lc-header.wo-lc-header,
 .wo-compact.wo-compact {
-  grid-template-columns: 34px 56px 1fr 52px 40px 40px 48px 70px 80px;
+  grid-template-columns: 34px 56px 1fr 26px 52px 40px 40px 48px 70px 80px;
 }
 
 .wo-compact { cursor: pointer; }
@@ -591,9 +591,10 @@ input, select, textarea { font-family: inherit; }
    beating Evidenca dela's competing grid-template-columns rule. */
 .wo-lc-header.wo-lc-header.wo-lc-header--selectable,
 .wo-compact.wo-compact.wo-compact--selectable {
-  grid-template-columns: 22px 34px 56px 1fr 52px 40px 40px 48px 70px 80px;
+  grid-template-columns: 22px 34px 56px 1fr 26px 52px 40px 40px 48px 70px 80px;
 }
 .wo-select-cell { display: flex; align-items: center; justify-content: center; }
+.wo-c-tag { display: flex; align-items: center; justify-content: center; font-size: .9em; }
 .wo-select-checkbox { width: 16px; height: 16px; cursor: pointer; }
 
 /* Real narrow phones only (never tablets — smallest tablet, iPad mini
@@ -610,11 +611,11 @@ input, select, textarea { font-family: inherit; }
   }
   .wo-lc-header.wo-lc-header,
   .wo-compact.wo-compact {
-    grid-template-columns: 34px 56px 1fr 52px 40px 40px 48px 80px;
+    grid-template-columns: 34px 56px 1fr 26px 52px 40px 40px 48px 80px;
   }
   .wo-lc-header.wo-lc-header.wo-lc-header--selectable,
   .wo-compact.wo-compact.wo-compact--selectable {
-    grid-template-columns: 22px 34px 56px 1fr 52px 40px 40px 48px 80px;
+    grid-template-columns: 22px 34px 56px 1fr 26px 52px 40px 40px 48px 80px;
   }
 }
 
@@ -2940,11 +2941,11 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
      cramped together at the right edge. */
   .wo-lc-header.wo-lc-header--enhanced,
   .wo-compact.wo-compact--enhanced {
-    grid-template-columns: 48px minmax(64px,.6fr) minmax(140px,1.6fr) minmax(64px,.7fr) minmax(64px,.7fr) minmax(64px,.7fr) minmax(64px,.7fr) minmax(90px,.8fr) minmax(100px,.9fr) 44px;
+    grid-template-columns: 48px minmax(64px,.6fr) minmax(140px,1.6fr) 26px minmax(64px,.7fr) minmax(64px,.7fr) minmax(64px,.7fr) minmax(64px,.7fr) minmax(90px,.8fr) minmax(100px,.9fr) 44px;
   }
   .wo-lc-header.wo-lc-header.wo-lc-header--enhanced.wo-lc-header--selectable,
   .wo-compact.wo-compact.wo-compact--enhanced.wo-compact--selectable {
-    grid-template-columns: 28px 48px minmax(64px,.6fr) minmax(140px,1.6fr) minmax(64px,.7fr) minmax(64px,.7fr) minmax(64px,.7fr) minmax(64px,.7fr) minmax(90px,.8fr) minmax(100px,.9fr) 44px;
+    grid-template-columns: 28px 48px minmax(64px,.6fr) minmax(140px,1.6fr) 26px minmax(64px,.7fr) minmax(64px,.7fr) minmax(64px,.7fr) minmax(64px,.7fr) minmax(90px,.8fr) minmax(100px,.9fr) 44px;
   }
 
   /* Modals read as centered desktop dialogs instead of mobile bottom sheets. */
@@ -3942,6 +3943,7 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 
 .kartica-customer-info-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-5); }
 .kartica-customer-info-name { margin: 0; font-size: 1.0625rem; font-weight: 700; color: var(--text-primary); }
+.kartica-landuse-tag { margin-left: 6px; font-size: .9em; font-weight: 400; }
 .kartica-customer-info-row { margin: 0 0 4px; font-size: .8125rem; color: var(--text-secondary); }
 .kartica-customer-info-row strong { color: var(--text-primary); font-weight: 600; }
 

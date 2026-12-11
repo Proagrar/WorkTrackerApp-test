@@ -43,6 +43,14 @@ function fmtDate(iso) {
   return `${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`;
 }
 function customerName(c) { return c ? (c.naziv || c.company_name || '—') : '—'; }
+// Dominant land-use tag (by ha) — see customer_land_use_tag view/memory on
+// the njiva-vs-trajni_nasad grouping agreed with Matej 2026-12-11.
+function landUseTagHtml(customerId) {
+  const type = landUseTagByCustomer.get(customerId);
+  if (type === 'polje') return `<span class="kartica-landuse-tag" title="Pretežno polje (po ha)">🌾</span>`;
+  if (type === 'trajni_nasad') return `<span class="kartica-landuse-tag" title="Pretežno trajni nasad (po ha)">🍇🍎</span>`;
+  return '';
+}
 function initials(name) {
   return (name || '').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
 }
@@ -66,6 +74,7 @@ let analyticsCache = new Map();     // customer_id -> { orders, fieldAnalytics: 
 let onesoilChecking = new Set();    // field_id currently mid-check (transient UI state only)
 let customersWithOrder = new Set(); // customer_id with at least one (non-deleted) delovni_nalog
 let customerAreaTotals = new Map(); // customer_id -> real geometry-derived total ha (only for customersWithOrder — see loadKartica)
+let landUseTagByCustomer = new Map(); // customer_id -> 'polje' | 'trajni_nasad' (dominant, by ha) — see customer_land_use_tag view
 let declLinkResult = null;          // { token, url } for a just-generated declaration link — transient, reset on customer switch
 let declLinkBusy = false;           // "Ustvari povezavo" in flight
 
@@ -84,10 +93,11 @@ async function loadKartica() {
   loaded = true;
   els.customerList.innerHTML = `<div class="state-loading"><div class="spinner"></div></div>`;
 
-  const [{ data: custs, error: cErr }, { data: flds, error: fErr }, { data: orders, error: oErr }] = await Promise.all([
+  const [{ data: custs, error: cErr }, { data: flds, error: fErr }, { data: orders, error: oErr }, { data: tags }] = await Promise.all([
     supabase.from('customers').select(CUSTOMER_COLS).is('deleted_at', null).order('naziv'),
     supabase.from('fields').select('id, customer_id, cadastre_id, name, area_ha, onesoil_field_uuid, onesoil_checked_at').is('deleted_at', null),
     supabase.from('delovni_nalogi').select('stranka_id').is('deleted_at', null),
+    supabase.from('customer_land_use_tag').select('customer_id, dominant_type'),
   ]);
   if (cErr || fErr || oErr) {
     els.customerList.innerHTML = `<p class="state-empty-inline">Napaka pri nalaganju.</p>`;
@@ -101,6 +111,7 @@ async function loadKartica() {
     fieldsByCustomer.get(f.customer_id).push(f);
   }
   customersWithOrder = new Set((orders ?? []).map(o => o.stranka_id).filter(Boolean));
+  landUseTagByCustomer = new Map((tags ?? []).map(t => [t.customer_id, t.dominant_type]));
 
   renderCustomerList();
   const first = filteredCustomers()[0];
@@ -233,7 +244,7 @@ function renderCustomerInfo() {
   els.customerInfo.innerHTML = `
     <div class="kartica-customer-info-main">
       <div class="kartica-customer-info-head">
-        <h2 class="kartica-customer-info-name">${esc(customerName(customer))}</h2>
+        <h2 class="kartica-customer-info-name">${esc(customerName(customer))}${landUseTagHtml(customer.id)}</h2>
         <button type="button" class="btn btn-ghost btn-sm" data-action="edit-customer">✎ Uredi</button>
       </div>
       ${lines.length ? lines.map(l => `<p class="kartica-customer-info-row">${esc(l)}</p>`).join('') : `<p class="kartica-empty-note">Ni dodatnih podatkov.</p>`}
