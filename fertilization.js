@@ -630,6 +630,56 @@ async function exportSelectedFertPlans() {
   }
 }
 
+// Reproduces the external lab's own report shape (Hungarian headers, the
+// format "Proagrar d.o.o._<date>.xlsx" files arrive in) from our own stored
+// data, for the selected plans — a separate ask from the NextFarm-shaped
+// template export above, for whoever downstream expects the lab's native
+// layout instead. Blank 4th column matches the source files exactly (always
+// empty there too — never populated, not just unmapped).
+const LAB_RESULTS_EXPORT_HEADERS = ['MINTASZAM', 'MINTAAZONO', 'pH (KCl)', '', 'KA', 'CaCO3', 'Humusz', 'NO2+NO3-N',
+  'P2O5', 'K2O', 'Mg', 'Na', 'Zn', 'Cu', 'Mn', 'Össz.só', 'SO4-S', 'Fe'];
+
+async function exportSelectedFertPlansLabResults() {
+  if (!selectedPlanIds.size) return;
+  const exportBtn = els.planSelectionBar.querySelector('[data-action-id="fert-plan-sel-export-lab"]');
+  if (exportBtn) exportBtn.disabled = true;
+  try {
+    const { data: plans, error } = await supabase
+      .from('fert_plan')
+      .select(`id, fert_plan_segment(id, sample_no, area_ha, ph_kcl, p2o5, k2o, included,
+        lab_soil_result(lab_sample_code, ka, caco3_pct, humus_pct, no3_no2_n, mg, na, zn, cu, mn, salts_pct, so4_s, fe))`)
+      .in('id', [...selectedPlanIds])
+      .order('sort_order', { foreignTable: 'fert_plan_segment' });
+    if (error) throw error;
+
+    const sheet = [LAB_RESULTS_EXPORT_HEADERS];
+    for (const p of plans ?? []) {
+      for (const s of (p.fert_plan_segment ?? []).filter(s => s.included)) {
+        const lab = s.lab_soil_result;
+        sheet.push([
+          lab?.lab_sample_code ?? '', s.sample_no ?? '', s.ph_kcl != null ? Number(s.ph_kcl) : '', '',
+          lab?.ka != null ? Number(lab.ka) : '', lab?.caco3_pct != null ? Number(lab.caco3_pct) : '',
+          lab?.humus_pct != null ? Number(lab.humus_pct) : '', lab?.no3_no2_n != null ? Number(lab.no3_no2_n) : '',
+          s.p2o5 != null ? Number(s.p2o5) : '', s.k2o != null ? Number(s.k2o) : '',
+          lab?.mg != null ? Number(lab.mg) : '', lab?.na != null ? Number(lab.na) : '',
+          lab?.zn != null ? Number(lab.zn) : '', lab?.cu != null ? Number(lab.cu) : '', lab?.mn != null ? Number(lab.mn) : '',
+          lab?.salts_pct != null ? Number(lab.salts_pct) : '', lab?.so4_s != null ? Number(lab.so4_s) : '', lab?.fe != null ? Number(lab.fe) : '',
+        ]);
+      }
+    }
+
+    const XLSX = await loadSheetJs();
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(sheet);
+    XLSX.utils.book_append_sheet(wb, ws, 'Lab results');
+    XLSX.writeFile(wb, `lab_results_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  } catch (err) {
+    alert('Napaka pri izvozu: ' + (err.message || err));
+  } finally {
+    if (exportBtn) exportBtn.disabled = false;
+  }
+}
+
 async function openLinkPicker(resultId, cellEl) {
   const result = labResults.find(r => r.id === resultId);
   if (!result) return;
@@ -1722,10 +1772,14 @@ function buildPlanSelectionBar() {
       <button type="button" class="wlg-sel-action" data-action-id="fert-plan-sel-export" aria-label="Izvozi izbrane načrte v Excel" title="Izvozi izbrane načrte v Excel">
         ${SEL_ICON_DOWNLOAD}<span class="wlg-sel-action-label">Izvozi</span>
       </button>
+      <button type="button" class="wlg-sel-action" data-action-id="fert-plan-sel-export-lab" aria-label="Izvozi izbrane načrte v obliki laboratorijskega poročila" title="Izvozi izbrane načrte v obliki laboratorijskega poročila">
+        ${SEL_ICON_DOWNLOAD}<span class="wlg-sel-action-label">Lab results</span>
+      </button>
     </div>`;
   els.planSelectionBar.querySelector('[data-action="fert-plan-sel-close"]').addEventListener('click', clearPlanSelection);
   els.planSelectionBar.querySelector('[data-action-id="fert-plan-sel-view"]').addEventListener('click', () => openPlansCombined([...selectedPlanIds]));
   els.planSelectionBar.querySelector('[data-action-id="fert-plan-sel-export"]').addEventListener('click', exportSelectedFertPlans);
+  els.planSelectionBar.querySelector('[data-action-id="fert-plan-sel-export-lab"]').addEventListener('click', exportSelectedFertPlansLabResults);
 }
 buildPlanSelectionBar();
 
