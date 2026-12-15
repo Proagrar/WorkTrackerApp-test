@@ -4160,12 +4160,15 @@ function exportSelectedGerksToShapefile(btn) {
   if (!codes.length) return;
 
   const customerName = (currentDetailWorkOrder.customers?.naziv || currentDetailWorkOrder.customers?.company_name || '').trim();
-  // Prefer a real "+ Ime" field name over the bare GERK code; never fall back to
-  // customerName alone (reverted 2026-11-14 — DN 150 Zečević hand-types names
-  // directly as the gerk_code, so the code itself already reads as a name there).
+  // The GERK code stays in SCHLAGNAME either way — a bare code with no name
+  // is a perfectly normal, long-standing state (Matej, 2026-12-15), not an
+  // error to paper over. A real "+ Ime" field name is appended alongside it
+  // when one exists; never falls back to customerName alone (reverted
+  // 2026-11-14 — DN 150 Zečević hand-types names directly as the gerk_code,
+  // so the code itself already reads as a name there).
   const gerkLabel = (code) => {
     const fieldName = fields.find(f => f.code === code)?.name;
-    return (fieldName && fieldName !== code) ? fieldName : code;
+    return (fieldName && fieldName !== code) ? `${code} ${fieldName}` : code;
   };
   const zones = currentGerkSegments
     .filter(seg => codes.includes(seg.gerk_code) && seg.segment_geojson)
