@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.206';
+const APP_VERSION = 'v4.207';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -4160,6 +4160,13 @@ function exportSelectedGerksToShapefile(btn) {
   if (!codes.length) return;
 
   const customerName = (currentDetailWorkOrder.customers?.naziv || currentDetailWorkOrder.customers?.company_name || '').trim();
+  // Prefer a real "+ Ime" field name over the bare GERK code; never fall back to
+  // customerName alone (reverted 2026-11-14 — DN 150 Zečević hand-types names
+  // directly as the gerk_code, so the code itself already reads as a name there).
+  const gerkLabel = (code) => {
+    const fieldName = fields.find(f => f.code === code)?.name;
+    return (fieldName && fieldName !== code) ? fieldName : code;
+  };
   const zones = currentGerkSegments
     .filter(seg => codes.includes(seg.gerk_code) && seg.segment_geojson)
     .sort((a, b) => a.gerk_code.localeCompare(b.gerk_code, 'sl') || (a.segment_label || '').localeCompare(b.segment_label || '', 'sl'));
@@ -4184,7 +4191,7 @@ function exportSelectedGerksToShapefile(btn) {
     const vzorec = findVzorecForZone(seg);
     rows.push({
       ID: String(id++),
-      SCHLAGNAME: `${seg.gerk_code} ${customerName}`.trim(),
+      SCHLAGNAME: `${gerkLabel(seg.gerk_code)} ${customerName}`.trim(),
       PROBEDATUM: fmtDateSlashes(vzorec?.sampling_date),
       PROBENUMME: seg.segment_label || '',
       FLAECHE_HA: zoneAreaHa(seg, rings),
@@ -4197,7 +4204,7 @@ function exportSelectedGerksToShapefile(btn) {
 
     rows.push({
       ID: String(id++),
-      SCHLAGNAME: `${shape.gerk_code} ${customerName}`.trim(),
+      SCHLAGNAME: `${gerkLabel(shape.gerk_code)} ${customerName}`.trim(),
       PROBEDATUM: '',
       PROBENUMME: '',
       FLAECHE_HA: nfPolygonAreaHa(rings),
