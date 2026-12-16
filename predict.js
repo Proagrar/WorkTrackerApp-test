@@ -185,6 +185,8 @@ function ensureShell() {
   els.exportBtn.addEventListener('click', exportAllCsv);
   els.body.addEventListener('click', onBodyClick);
   els.body.addEventListener('change', onBodyChange);
+  els.body.addEventListener('focusin', onBodyFocusIn);
+  els.body.addEventListener('focusout', onBodyFocusOut);
 }
 
 async function showPredict() {
@@ -760,7 +762,7 @@ function buildModel(code, data) {
     out.push(entry);
   }
 
-  return { gerk_code: code, farmer: data.farmer, country: data.country, segments: out, ownSources, allUnits, bordersMap, rowState, typedState, rowValues, pickedRow: null, resetArmedAt: 0 };
+  return { gerk_code: code, farmer: data.farmer, country: data.country, segments: out, ownSources, allUnits, bordersMap, rowState, typedState, rowValues, pickedRow: null, resetArmedAt: 0, activeMapElement: null };
 }
 
 // Re-applies §3.6's confirmed/typed override for one segment's P2O5/K2O
@@ -1007,6 +1009,40 @@ function onBodyChange(e) {
     setValueConfirmed(model, segment, element, e.target.checked, frozen).then(() => { refreshSegmentDisplay(model, segment); syncCalculatedLabResult(model, segment); renderAll(); });
     return;
   }
+}
+// While typing a P2O5/K2O value, enlarge that element's own map (the two
+// typed elements are always also map kinds) so the admin can see where the
+// segment sits without scrolling up — pure class toggling on the live DOM,
+// no re-render, so it never steals focus mid-edit.
+function applyActiveMapClass(model) {
+  const cardEl = els.body.querySelector(`[data-gerk="${CSS.escape(model.gerk_code)}"]`);
+  if (!cardEl) return;
+  const mapsEl = cardEl.querySelector('.predict-maps');
+  if (!mapsEl) return;
+  mapsEl.classList.toggle('predict-maps--focus', !!model.activeMapElement);
+  for (const fig of mapsEl.querySelectorAll('.predict-map')) {
+    fig.classList.toggle('predict-map--active', fig.dataset.key === model.activeMapElement);
+  }
+}
+function onBodyFocusIn(e) {
+  if (!models) return;
+  const input = e.target.closest('[data-action="predict-typed-input"]');
+  if (!input) return;
+  const gerkEl = e.target.closest('[data-gerk]');
+  const model = gerkEl ? models.get(gerkEl.dataset.gerk) : null;
+  if (!model) return;
+  model.activeMapElement = input.dataset.element;
+  applyActiveMapClass(model);
+}
+function onBodyFocusOut(e) {
+  if (!models) return;
+  const input = e.target.closest('[data-action="predict-typed-input"]');
+  if (!input) return;
+  const gerkEl = e.target.closest('[data-gerk]');
+  const model = gerkEl ? models.get(gerkEl.dataset.gerk) : null;
+  if (!model) return;
+  model.activeMapElement = null;
+  applyActiveMapClass(model);
 }
 
 function sharesOf(model, rowId) {
@@ -1317,8 +1353,9 @@ function renderGerkCard(model) {
 
   const geoSegments = segments.filter(s => s.geojson);
   const { project, viewSize } = buildProjector(geoSegments);
+  const focusKey = model.activeMapElement;
   const mapsHtml = MAP_KINDS.map(m => `
-    <figure class="predict-map">
+    <figure class="predict-map${focusKey === m.key ? ' predict-map--active' : ''}" data-key="${esc(m.key)}">
       <figcaption>${esc(m.label)}${m.unit ? `<small>${esc(m.unit)}</small>` : ''}</figcaption>
       <div class="predict-map-frame">${renderMapSvg(model, geoSegments, project, viewSize, m.key)}</div>
       ${renderLegend(m.key, segments)}
@@ -1334,7 +1371,7 @@ function renderGerkCard(model) {
         <span class="predict-prog">${confirmedCount} od ${matrixRows.length} vrstic potrjenih</span>
         <button type="button" class="predict-btn predict-btn--warn predict-btn--sm" data-action="predict-reset-gerk">${resetArmed ? 'Res ponastaviti? (klikni še enkrat)' : 'Ponastavi GERK'}</button>
       </div>
-      <div class="predict-maps${bigMaps ? ' predict-maps--big' : ''}">${mapsHtml}</div>
+      <div class="predict-maps${bigMaps ? ' predict-maps--big' : ''}${focusKey ? ' predict-maps--focus' : ''}">${mapsHtml}</div>
       <p class="predict-hint">Poudarjeno = laboratorijska vrednost. Ležeče = izračunana (model), z vgrajenim ±5 % razponom. Klikni vrstico v spodnji tabeli za urejanje virov.</p>
       ${renderMatrixTable(model)}
       ${renderValuesTable(model)}

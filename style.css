@@ -4083,24 +4083,34 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .predict-btn--sm { padding: 5px 10px; font-size: 12px; }
 .predict-spacer { flex: 1 1 auto; }
 
-.predict-view #predictBody { display: flex; flex-direction: column; gap: var(--space-6); }
+.predict-view #predictBody { display: flex; flex-direction: column; gap: var(--space-4); }
 .predict-jumpnav { display: flex; flex-wrap: wrap; gap: 6px; position: sticky; top: 0; z-index: 2; background: var(--p-bg); padding: 6px 0; }
 .predict-jumpnav a { font: 700 12px var(--p-mono); padding: 4px 10px; border: 1px solid var(--p-line); border-radius: 999px; background: var(--p-panel); color: var(--p-fg); text-decoration: none; }
 .predict-jumpnav a:hover { border-color: var(--p-accent); }
 
-.predict-card { background: var(--p-panel); border: 1px solid var(--p-line); border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+.predict-card { background: var(--p-panel); border: 1px solid var(--p-line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .predict-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
 .predict-head strong { font: 700 16px var(--p-display); }
 .predict-head span { color: var(--p-muted); font-size: 13px; }
 .predict-prog { font: 600 13px var(--p-body); color: var(--p-muted); margin-left: auto; }
 
-.predict-maps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.predict-maps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .predict-maps--big { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (min-width: 1700px) { .predict-maps { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
 @media (max-width: 1100px) { .predict-maps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .predict-maps, .predict-maps--big { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
+/* While a P2O5/K2O value is being typed, its own map grows (more columns
+   spanned) and the rest dim slightly, so the admin can see the field
+   without hunting for the right map among six same-size ones. */
+.predict-maps--focus .predict-map { transition: opacity .15s; }
+.predict-maps--focus .predict-map:not(.predict-map--active) { opacity: .4; }
+.predict-map--active { grid-column: span 3; position: relative; z-index: 1; }
+.predict-maps--big .predict-map--active { grid-column: span 2; }
+@media (max-width: 1100px) { .predict-map--active { grid-column: span 2; } }
+
 .predict-map { margin: 0; min-width: 0; display: grid; gap: 4px; align-content: start; }
-.predict-map figcaption { font: 700 13px var(--p-body); color: #1F5C3A; }
+.predict-map figcaption { font: 700 12px var(--p-body); color: #1F5C3A; }
 .predict-map figcaption small { font-weight: 500; color: var(--p-muted); margin-left: 4px; }
 /* The SVG carries its own explicit width/height attributes (not just a
    viewBox), so it sizes like a plain <img> with a definite intrinsic
@@ -4135,9 +4145,9 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .predict-sw i:last-child { border-radius: 0 2px 2px 0; }
 
 .predict-values-wrap { overflow-x: auto; border: 1px solid var(--p-line); border-radius: 8px; }
-.predict-t { width: 100%; border-collapse: collapse; font: 12.5px/1.4 var(--p-mono); font-variant-numeric: tabular-nums; }
-.predict-t th, .predict-t td { padding: 5px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--p-line); }
-.predict-t th { font: 600 11px var(--p-body); color: var(--p-muted); text-transform: uppercase; letter-spacing: .03em; }
+.predict-t { width: 100%; border-collapse: collapse; font: 11.5px/1.3 var(--p-mono); font-variant-numeric: tabular-nums; }
+.predict-t th, .predict-t td { padding: 3px 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--p-line); }
+.predict-t th { font: 600 10px var(--p-body); color: var(--p-muted); text-transform: uppercase; letter-spacing: .03em; }
 .predict-t th:first-child, .predict-t td:first-child { text-align: left; font-family: var(--p-body); }
 .predict-t tr.predict-row--hl td:first-child { box-shadow: inset 4px 0 0 var(--p-accent); }
 .predict-t tr.predict-row--hl td:not(.predict-ok) { background: color-mix(in srgb, var(--p-accent) 14%, var(--p-panel)); }
