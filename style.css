@@ -4166,3 +4166,10 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .predict-gl-meta { flex: 1; color: var(--p-muted); font-size: 13px; }
 .predict-gl-prog { font: 600 13px var(--p-mono); color: var(--p-muted); }
 
+.predict-gl-list--grouped { gap: 0; }
+.predict-gl-group + .predict-gl-group { border-top: 1px solid var(--p-line); }
+.predict-gl-group-header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--p-bg); }
+.predict-gl-group-header .predict-gl-code { min-width: 0; }
+.predict-gl-sublist { list-style: none; margin: 0; padding: 0; }
+.predict-gl-item--sub { padding-left: 32px; }
+

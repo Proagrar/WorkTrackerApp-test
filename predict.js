@@ -212,18 +212,46 @@ function renderGerkListView() {
     ['done', `Potrjeno (${doneCount})`],
     ['all', 'Vse'],
   ].map(([k, t]) => `<button type="button" class="predict-pill" data-action="predict-gerk-filter" data-filter="${k}" aria-pressed="${gerkFilter === k}">${esc(t)}</button>`).join('');
-  const rows = filtered.map(g => {
-    const done = !isTodo(g);
-    return `<li class="predict-gl-item" data-action="predict-open-gerk" data-code="${esc(g.gerk_code)}">
-      <span class="predict-gl-code">${done ? '✓ ' : ''}${esc(g.gerk_code)}</span>
-      <span class="predict-gl-meta">${esc(g.farmer || '—')} · ${esc(g.country)} · ${g.segment_count} segm.</span>
-      <span class="predict-gl-prog">${g.rows_confirmed}/${g.rows_total}</span>
+
+  // Grouped by stranka — a flat per-GERK list forced the admin to open
+  // every one of a customer's GERKs separately even though they're the
+  // same job in practice (Matej, 2026-12-16: "revinšek si 20 segm." should
+  // read as one line, not N separate GERK rows). Potrjevanje itself stays
+  // per-GERK (unchanged) — this only regroups how the to-do list is shown.
+  const groups = new Map();
+  for (const g of filtered) {
+    const key = `${g.farmer || ''}\u0000${g.country}`;
+    if (!groups.has(key)) groups.set(key, { farmer: g.farmer, country: g.country, gerks: [] });
+    groups.get(key).gerks.push(g);
+  }
+  const sortedGroups = [...groups.values()].sort((a, b) => (a.farmer || '').localeCompare(b.farmer || '', 'sl'));
+
+  const rows = sortedGroups.map(group => {
+    const segTotal = group.gerks.reduce((s, g) => s + (g.segment_count || 0), 0);
+    const confirmedTotal = group.gerks.reduce((s, g) => s + (g.rows_confirmed || 0), 0);
+    const rowsTotal = group.gerks.reduce((s, g) => s + (g.rows_total || 0), 0);
+    const gerkRows = group.gerks.map(g => {
+      const done = !isTodo(g);
+      return `<li class="predict-gl-item predict-gl-item--sub" data-action="predict-open-gerk" data-code="${esc(g.gerk_code)}">
+        <span class="predict-gl-code">${done ? '✓ ' : ''}${esc(g.gerk_code)}</span>
+        <span class="predict-gl-meta">${g.segment_count} segm.</span>
+        <span class="predict-gl-prog">${g.rows_confirmed}/${g.rows_total}</span>
+      </li>`;
+    }).join('');
+    return `<li class="predict-gl-group">
+      <div class="predict-gl-group-header">
+        <span class="predict-gl-code">${esc(group.farmer || '—')} · ${esc(group.country)}</span>
+        <span class="predict-gl-meta">${segTotal} segm.</span>
+        <span class="predict-gl-prog">${confirmedTotal}/${rowsTotal}</span>
+      </div>
+      <ul class="predict-gl-sublist">${gerkRows}</ul>
     </li>`;
   }).join('');
+
   els.body.innerHTML = `
     <div class="predict-gl">
       <div class="predict-bar">${pills}<span class="predict-hint">${doneCount} od ${gerkList.length} GERK-ov popolnoma potrjenih</span></div>
-      <ul class="predict-gl-list">${rows || '<li class="predict-hint">Noben GERK ne ustreza temu filtru.</li>'}</ul>
+      <ul class="predict-gl-list predict-gl-list--grouped">${rows || '<li class="predict-hint">Noben GERK ne ustreza temu filtru.</li>'}</ul>
     </div>`;
 }
 
