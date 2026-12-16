@@ -4080,7 +4080,13 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .predict-btn { font: 600 13px var(--p-body); padding: 8px 14px; border: 1px solid var(--p-line); border-radius: 6px; background: var(--p-panel); color: var(--p-fg); cursor: pointer; }
 .predict-btn:hover { border-color: var(--p-accent); }
 .predict-btn--warn { border-color: var(--p-warn); color: var(--p-warn); }
+.predict-btn--sm { padding: 5px 10px; font-size: 12px; }
 .predict-spacer { flex: 1 1 auto; }
+
+.predict-view #predictBody { display: flex; flex-direction: column; gap: var(--space-6); }
+.predict-jumpnav { display: flex; flex-wrap: wrap; gap: 6px; position: sticky; top: 0; z-index: 2; background: var(--p-bg); padding: 6px 0; }
+.predict-jumpnav a { font: 700 12px var(--p-mono); padding: 4px 10px; border: 1px solid var(--p-line); border-radius: 999px; background: var(--p-panel); color: var(--p-fg); text-decoration: none; }
+.predict-jumpnav a:hover { border-color: var(--p-accent); }
 
 .predict-card { background: var(--p-panel); border: 1px solid var(--p-line); border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
 .predict-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
@@ -4181,8 +4187,10 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 
 .predict-gl-list--grouped { gap: 0; }
 .predict-gl-group + .predict-gl-group { border-top: 1px solid var(--p-line); }
-.predict-gl-group-header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--p-bg); }
+.predict-gl-group-header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--p-bg); cursor: pointer; }
+.predict-gl-group-header:hover { background: color-mix(in srgb, var(--p-accent) 8%, var(--p-bg)); }
 .predict-gl-group-header .predict-gl-code { min-width: 0; }
+.predict-gl-group-header .predict-gl-code small { font-weight: 500; color: var(--p-muted); }
 .predict-gl-sublist { list-style: none; margin: 0; padding: 0; }
 .predict-gl-item--sub { padding-left: 32px; }
 

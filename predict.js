@@ -34,6 +34,18 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 // own-GERK-only) — the automatic/default value and % breakdown can include
 // cross-GERK sources (shown via a title/tooltip on the row), but picking
 // one by hand isn't built.
+//
+// Farmer-wide screen (2026-12-16, Matej: work through one customer's
+// segments "all at once", not one GERK at a time): clicking a farmer-group
+// header on the to-do list opens EVERY one of that farmer's GERKs as
+// separate `.predict-card`s stacked on one screen, instead of only one GERK
+// at a time. The module state below went from a single `current` model to
+// a `models` Map (gerk_code -> built model) so that's just "one entry" in
+// the single-GERK case — every render/interaction function now takes an
+// explicit `model` argument (resolved per-event from the clicked element's
+// closest `[data-gerk]` ancestor) rather than closing over a shared mutable
+// global, since a stray in-flight async save must keep writing to the GERK
+// it started on even if the admin has since clicked into a different card.
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -122,9 +134,8 @@ const TIER_NAME = { light: 'light', medium: 'medium', heavy: 'heavy' };
 const els = { root: document.getElementById('fertViewPredict') };
 let gerkList = null;
 let gerkListPromise = null;
-let current = null; // built model for the picked GERK
+let models = null; // Map<gerk_code, builtModel> — the GERK(s) currently on screen
 let bigMaps = false;
-let resetArmedAt = 0; // two-click-within-4s reset, per §5
 
 function esc(v) { return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function rowLabel(rowId) { return rowId.startsWith('G:') ? rowId.slice(2) : rowId; }
@@ -147,7 +158,6 @@ function ensureShell() {
         <button type="button" aria-pressed="false" data-size="big">3 širok</button>
       </div>
       <button type="button" class="predict-btn" id="predictExportBtn" hidden>Izvoz CSV</button>
-      <button type="button" class="predict-btn predict-btn--warn" id="predictResetBtn" hidden>Ponastavi GERK</button>
     </div>
     <div id="predictBody"><p class="predict-hint">Nalagam…</p></div>`;
 
@@ -156,14 +166,12 @@ function ensureShell() {
   els.body = els.root.querySelector('#predictBody');
   els.sizeToggle = els.root.querySelector('#predictSizeToggle');
   els.exportBtn = els.root.querySelector('#predictExportBtn');
-  els.resetBtn = els.root.querySelector('#predictResetBtn');
   els.backBtn = els.root.querySelector('#predictBackBtn');
 
   attachPicker();
   els.backBtn.addEventListener('click', () => {
-    current = null;
+    models = null;
     els.exportBtn.hidden = true;
-    els.resetBtn.hidden = true;
     els.backBtn.hidden = true;
     renderGerkListView();
   });
@@ -172,10 +180,9 @@ function ensureShell() {
     if (!btn) return;
     for (const b of els.sizeToggle.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === btn));
     bigMaps = btn.dataset.size === 'big';
-    if (current) renderCurrent();
+    if (models) renderAll();
   });
-  els.exportBtn.addEventListener('click', exportCsv);
-  els.resetBtn.addEventListener('click', onResetClick);
+  els.exportBtn.addEventListener('click', exportAllCsv);
   els.body.addEventListener('click', onBodyClick);
   els.body.addEventListener('change', onBodyChange);
 }
@@ -183,8 +190,8 @@ function ensureShell() {
 async function showPredict() {
   ensureShell();
   if (!gerkListPromise) {
-    gerkListPromise = loadGerkList().then(() => { if (!current) renderGerkListView(); });
-  } else if (gerkList && !current) {
+    gerkListPromise = loadGerkList().then(() => { if (!models) renderGerkListView(); });
+  } else if (gerkList && !models) {
     renderGerkListView();
   }
 }
@@ -201,7 +208,6 @@ let gerkFilter = 'todo';
 function renderGerkListView() {
   if (!gerkList) return;
   els.exportBtn.hidden = true;
-  els.resetBtn.hidden = true;
   els.backBtn.hidden = true;
   const isTodo = g => g.rows_total > g.rows_confirmed;
   const todoCount = gerkList.filter(isTodo).length;
@@ -239,8 +245,8 @@ function renderGerkListView() {
       </li>`;
     }).join('');
     return `<li class="predict-gl-group">
-      <div class="predict-gl-group-header">
-        <span class="predict-gl-code">${esc(group.farmer || '—')} · ${esc(group.country)}</span>
+      <div class="predict-gl-group-header" data-action="predict-open-farmer" data-farmer="${esc(group.farmer || '')}" data-country="${esc(group.country)}" title="Odpri vse GERK-e te stranke naenkrat">
+        <span class="predict-gl-code">${esc(group.farmer || '—')} · ${esc(group.country)} <small>(${group.gerks.length} GERK-ov)</small></span>
         <span class="predict-gl-meta">${segTotal} segm.</span>
         <span class="predict-gl-prog">${confirmedTotal}/${rowsTotal}</span>
       </div>
@@ -285,26 +291,37 @@ async function showSuggestions(q) {
   els.suggestions.hidden = false;
 }
 
-async function selectGerk(code) {
+// Loads and builds a model for every given GERK code (in parallel) and
+// shows them all together — used both for a single-GERK pick and for
+// opening a whole farmer's GERKs at once (see selectFarmer).
+async function openGerks(codes) {
   els.exportBtn.hidden = true;
-  els.resetBtn.hidden = true;
   els.backBtn.hidden = true;
   els.body.innerHTML = `<p class="predict-hint">Nalagam…</p>`;
-  const { data, error } = await supabase.rpc('get_predict_gerk_data', { p_gerk_code: code });
-  if (error) { els.body.innerHTML = `<p class="predict-hint">${esc(error.message)}</p>`; return; }
-  try {
-    current = buildModel(code, data);
-  } catch (e) {
-    console.error('buildModel', e);
-    els.body.innerHTML = `<p class="predict-hint">Napaka pri izračunu: ${esc(e.message)}</p>`;
+  const results = await Promise.all(codes.map(async code => {
+    const { data, error } = await supabase.rpc('get_predict_gerk_data', { p_gerk_code: code });
+    if (error) return { code, error };
+    try { return { code, model: buildModel(code, data) }; }
+    catch (e) { console.error('buildModel', code, e); return { code, error: e }; }
+  }));
+  const ok = results.filter(r => r.model);
+  const failed = results.filter(r => r.error);
+  if (!ok.length) {
+    els.body.innerHTML = `<p class="predict-hint">${esc(failed.map(f => `${f.code}: ${f.error.message || f.error}`).join('; '))}</p>`;
     return;
   }
+  models = new Map(ok.map(r => [r.code, r.model]));
+  if (failed.length) console.warn('openGerks: some GERKs failed to load', failed);
   els.exportBtn.hidden = false;
-  els.resetBtn.hidden = false;
   els.backBtn.hidden = false;
-  resetArmedAt = 0;
-  els.resetBtn.textContent = 'Ponastavi GERK';
-  renderCurrent();
+  renderAll();
+}
+async function selectGerk(code) { await openGerks([code]); }
+async function selectFarmer(farmer, country) {
+  if (!gerkList) await gerkListPromise;
+  const codes = gerkList.filter(g => (g.farmer || '') === farmer && g.country === country).map(g => g.gerk_code);
+  if (!codes.length) return;
+  await openGerks(codes);
 }
 
 // ── Geometry helpers ─────────────────────────────────────────
@@ -743,40 +760,40 @@ function buildModel(code, data) {
     out.push(entry);
   }
 
-  return { gerk_code: code, farmer: data.farmer, country: data.country, segments: out, ownSources, allUnits, bordersMap, rowState, typedState, rowValues, pickedRow: null };
+  return { gerk_code: code, farmer: data.farmer, country: data.country, segments: out, ownSources, allUnits, bordersMap, rowState, typedState, rowValues, pickedRow: null, resetArmedAt: 0 };
 }
 
 // Re-applies §3.6's confirmed/typed override for one segment's P2O5/K2O
 // cells from its already-computed base value — used after a typed-value
 // edit, which never changes the base (model/mix) value, only its display.
-function refreshSegmentDisplay(segment) {
-  const seg = current.segments.find(s => s.label === segment);
+function refreshSegmentDisplay(model, segment) {
+  const seg = model.segments.find(s => s.label === segment);
   if (!seg || !seg.baseValues) return;
   const seedId = seg.role === 'group' ? seg.rowId : seg.label;
-  for (const el of ELEMENTS) seg.values[el.key] = finalizeValue(current.gerk_code, seedId, el.key, seg.baseValues[el.key], current.typedState);
+  for (const el of ELEMENTS) seg.values[el.key] = finalizeValue(model.gerk_code, seedId, el.key, seg.baseValues[el.key], model.typedState);
 }
 
 // After a matrix edit or a confirm toggle, re-derive one row's values/flags
 // from the now-saved state. Works uniformly for mix rows (predicted/group
 // -without-lab, which have an entry in rowValues) and member rows (which
 // only ever have a confirmed flag to refresh, no formula).
-function refreshRow(rowId) {
-  const rv = current.rowValues.get(rowId);
-  const saved = current.rowState.get(rowId);
-  const entry = current.segments.find(s => s.rowId === rowId);
+function refreshRow(model, rowId) {
+  const rv = model.rowValues.get(rowId);
+  const saved = model.rowState.get(rowId);
+  const entry = model.segments.find(s => s.rowId === rowId);
   if (rv) {
     const savedShares = saved?.sources?.length ? saved.sources.map(x => ({ id: x.source_id, pct: x.share })) : null;
-    const scored = scoreTargetFull(rv.target, current.allUnits, current.bordersMap);
+    const scored = scoreTargetFull(rv.target, model.allUnits, model.bordersMap);
     rv.shares = savedShares || ownOnlyShares(scored.shares);
     rv.edited = !!savedShares;
     rv.confirmed = !!saved?.confirmed;
     rv.provenance = scored.provenance;
-    for (const el of ELEMENTS) rv.values[el.key] = savedShares ? valueFromShares(el.key, savedShares, current.ownSources) : (scored.value[el.key] ?? null);
+    for (const el of ELEMENTS) rv.values[el.key] = savedShares ? valueFromShares(el.key, savedShares, model.ownSources) : (scored.value[el.key] ?? null);
     if (entry) {
       entry.provenance = rv.provenance;
       entry.edited = rv.edited; entry.confirmed = rv.confirmed;
       const seedId = entry.role === 'group' ? rowId : entry.label;
-      for (const el of ELEMENTS) entry.values[el.key] = finalizeValue(current.gerk_code, seedId, el.key, rv.values[el.key], current.typedState);
+      for (const el of ELEMENTS) entry.values[el.key] = finalizeValue(model.gerk_code, seedId, el.key, rv.values[el.key], model.typedState);
     }
   } else if (entry) {
     entry.confirmed = !!saved?.confirmed;
@@ -803,34 +820,34 @@ async function currentUserId() {
   return data?.user?.id ?? null;
 }
 
-async function saveRowFormula(rowId, shares) {
+async function saveRowFormula(model, rowId, shares) {
   const uid = await currentUserId();
   const scaled = scaleToHundred(shares).filter(s => s.pct > 0);
   const { error } = await supabase.from('predict_row_formula').upsert({
-    gerk_id: current.gerk_code, row_id: rowId, kind: 'mix',
+    gerk_id: model.gerk_code, row_id: rowId, kind: 'mix',
     sources: scaled.map(s => ({ source_id: s.id, share: s.pct })),
     level: 1, factors: MODEL.v2.factor, updated_by: uid, updated_at: new Date().toISOString(),
   }, { onConflict: 'gerk_id,row_id' });
   if (error) { alert('Napaka pri shranjevanju: ' + error.message); return false; }
-  current.rowState.set(rowId, { ...(current.rowState.get(rowId) || {}), sources: scaled.map(s => ({ source_id: s.id, share: s.pct })) });
+  model.rowState.set(rowId, { ...(model.rowState.get(rowId) || {}), sources: scaled.map(s => ({ source_id: s.id, share: s.pct })) });
   return true;
 }
 
-async function setRowConfirmed(rowId, confirmed) {
-  const rv = current.rowValues.get(rowId);
+async function setRowConfirmed(model, rowId, confirmed) {
+  const rv = model.rowValues.get(rowId);
   if (confirmed && rv) {
     if (!rv.shares.length) { alert('Vrstica nima vira — dodaj vsaj enega pred potrditvijo.'); return false; }
-    const ok = await saveRowFormula(rowId, rv.shares);
+    const ok = await saveRowFormula(model, rowId, rv.shares);
     if (!ok) return false;
   }
   const uid = await currentUserId();
   const { error } = await supabase.from('predict_row_confirmation').upsert({
-    gerk_id: current.gerk_code, row_id: rowId, confirmed,
+    gerk_id: model.gerk_code, row_id: rowId, confirmed,
     confirmed_by: uid, confirmed_at: new Date().toISOString(),
   }, { onConflict: 'gerk_id,row_id' });
   if (error) { alert('Napaka pri potrditvi: ' + error.message); return false; }
-  const row = current.rowState.get(rowId) || {};
-  current.rowState.set(rowId, { ...row, confirmed });
+  const row = model.rowState.get(rowId) || {};
+  model.rowState.set(rowId, { ...row, confirmed });
   return true;
 }
 
@@ -844,8 +861,8 @@ const LAB_RESULT_COLUMN = {
   p2o5: 'p2o5', k2o: 'k2o', ka: 'ka', ph: 'ph_kcl', humus: 'humus_pct', caco3: 'caco3_pct',
   no3_n: 'no3_no2_n', mg: 'mg', na: 'na', zn: 'zn', cu: 'cu', mn: 'mn', salts: 'salts_pct', so4_s: 'so4_s', fe: 'fe',
 };
-async function syncCalculatedLabResult(segLabel) {
-  const seg = current.segments.find(s => s.label === segLabel);
+async function syncCalculatedLabResult(model, segLabel) {
+  const seg = model.segments.find(s => s.label === segLabel);
   if (!seg || seg.role === 'lab' || seg.role === 'group') return;
   const values = {};
   for (const el of ELEMENTS) {
@@ -855,59 +872,71 @@ async function syncCalculatedLabResult(segLabel) {
     if (ready) values[LAB_RESULT_COLUMN[el.key]] = v.shown;
   }
   const { error } = await supabase.rpc('predict_sync_calculated_lab_result', {
-    p_gerk_id: current.gerk_code, p_segment_label: segLabel, p_values: values,
+    p_gerk_id: model.gerk_code, p_segment_label: segLabel, p_values: values,
   });
   if (error) console.warn('predict_sync_calculated_lab_result', error);
 }
 
-async function saveTypedValue(segment, element, value) {
+async function saveTypedValue(model, segment, element, value) {
   const uid = await currentUserId();
   const { error } = await supabase.from('predict_typed_value').upsert({
-    gerk_id: current.gerk_code, segment_label: segment, element: element.toUpperCase(),
+    gerk_id: model.gerk_code, segment_label: segment, element: element.toUpperCase(),
     value, updated_by: uid, updated_at: new Date().toISOString(),
   }, { onConflict: 'gerk_id,segment_label,element' });
   if (error) { alert('Napaka pri shranjevanju: ' + error.message); return false; }
   const key = `${segment}:${element}`;
-  current.typedState.set(key, { ...(current.typedState.get(key) || {}), typed: true, typedValue: value });
+  model.typedState.set(key, { ...(model.typedState.get(key) || {}), typed: true, typedValue: value });
   return true;
 }
 
-async function setValueConfirmed(segment, element, confirmed, frozenValue) {
+async function setValueConfirmed(model, segment, element, confirmed, frozenValue) {
   const uid = await currentUserId();
   if (confirmed) {
     const { error } = await supabase.from('predict_value_confirmation').upsert({
-      gerk_id: current.gerk_code, segment_label: segment, element: element.toUpperCase(),
+      gerk_id: model.gerk_code, segment_label: segment, element: element.toUpperCase(),
       value: frozenValue, confirmed_by: uid, confirmed_at: new Date().toISOString(),
     }, { onConflict: 'gerk_id,segment_label,element' });
     if (error) { alert('Napaka pri potrditvi: ' + error.message); return false; }
   } else {
     const { error } = await supabase.from('predict_value_confirmation').delete()
-      .eq('gerk_id', current.gerk_code).eq('segment_label', segment).eq('element', element.toUpperCase());
+      .eq('gerk_id', model.gerk_code).eq('segment_label', segment).eq('element', element.toUpperCase());
     if (error) { alert('Napaka: ' + error.message); return false; }
   }
   const key = `${segment}:${element}`;
-  const t = { ...(current.typedState.get(key) || {}) };
+  const t = { ...(model.typedState.get(key) || {}) };
   if (confirmed) { t.confirmed = true; t.confirmedValue = frozenValue; } else { delete t.confirmed; delete t.confirmedValue; }
-  current.typedState.set(key, t);
+  model.typedState.set(key, t);
   return true;
 }
 
-async function onResetClick() {
+// Two-click-within-4s reset, per §5 — armed state lives on the model itself
+// (not a module-level variable) so each card in a multi-GERK screen arms
+// independently and survives the renderAll() re-render that happens after
+// any OTHER card's edit (see renderGerkCard's resetArmed check).
+async function onResetClick(model) {
   const now = Date.now();
-  if (now - resetArmedAt > 4000) {
-    resetArmedAt = now;
-    els.resetBtn.textContent = 'Res ponastaviti? (klikni še enkrat)';
+  if (now - (model.resetArmedAt || 0) > 4000) {
+    model.resetArmedAt = now;
+    renderAll();
     return;
   }
-  resetArmedAt = 0;
-  els.resetBtn.textContent = 'Ponastavi GERK';
-  const gerk = current.gerk_code;
+  model.resetArmedAt = 0;
+  const gerk = model.gerk_code;
   const tables = ['predict_row_formula', 'predict_group_weights', 'predict_row_confirmation', 'predict_typed_value', 'predict_value_confirmation'];
   for (const t of tables) {
     const { error } = await supabase.from(t).delete().eq('gerk_id', gerk);
     if (error) { alert(`Napaka pri brisanju (${t}): ${error.message}`); return; }
   }
-  await selectGerk(gerk);
+  const { data, error } = await supabase.rpc('get_predict_gerk_data', { p_gerk_code: gerk });
+  if (error) { alert('Napaka pri ponovnem nalaganju: ' + error.message); return; }
+  try {
+    models.set(gerk, buildModel(gerk, data));
+  } catch (e) {
+    console.error('buildModel', e);
+    alert('Napaka pri izračunu: ' + e.message);
+    return;
+  }
+  renderAll();
 }
 
 // ── Body interaction (event delegation — body is replaced via innerHTML) ─
@@ -916,36 +945,47 @@ function onBodyClick(e) {
   if (filterBtn) { gerkFilter = filterBtn.dataset.filter; renderGerkListView(); return; }
   const openGerk = e.target.closest('[data-action="predict-open-gerk"]');
   if (openGerk) { els.input.value = openGerk.dataset.code; selectGerk(openGerk.dataset.code); return; }
-  if (!current) return;
+  const openFarmer = e.target.closest('[data-action="predict-open-farmer"]');
+  if (openFarmer) { els.input.value = ''; selectFarmer(openFarmer.dataset.farmer, openFarmer.dataset.country); return; }
+  if (!models) return;
   if (e.target.closest('input, select, label')) return; // let inputs/checkboxes handle their own events
+  const gerkEl = e.target.closest('[data-gerk]');
+  const model = gerkEl ? models.get(gerkEl.dataset.gerk) : null;
+  if (!model) return;
+  const resetBtn = e.target.closest('[data-action="predict-reset-gerk"]');
+  if (resetBtn) { onResetClick(model); return; }
   const mapCb = e.target.closest('[data-action="predict-map-value-confirm"]');
   if (mapCb) {
     const { segment, element } = mapCb.dataset;
-    const seg = current.segments.find(s => s.label === segment);
+    const seg = model.segments.find(s => s.label === segment);
     const v = seg?.values[element];
-    setValueConfirmed(segment, element, !v?.isConfirmed, v?.raw).then(() => { refreshSegmentDisplay(segment); syncCalculatedLabResult(segment); renderCurrent(); });
+    setValueConfirmed(model, segment, element, !v?.isConfirmed, v?.raw).then(() => { refreshSegmentDisplay(model, segment); syncCalculatedLabResult(model, segment); renderAll(); });
     return;
   }
   const pickRow = e.target.closest('[data-action="predict-pick-row"]');
   if (pickRow) {
     const rowId = pickRow.dataset.row;
-    current.pickedRow = current.pickedRow === rowId ? null : rowId;
-    renderCurrent();
+    model.pickedRow = model.pickedRow === rowId ? null : rowId;
+    renderAll();
   }
 }
 function onBodyChange(e) {
-  if (!current) return;
+  if (!models) return;
+  const gerkEl = e.target.closest('[data-gerk]');
+  const model = gerkEl ? models.get(gerkEl.dataset.gerk) : null;
+  if (!model) return;
+
   if (e.target.matches('[data-action="predict-pct-input"]')) {
     const { row, source } = e.target.dataset;
-    onPctChange(row, source, e.target.value);
+    onPctChange(model, row, source, e.target.value);
     return;
   }
   if (e.target.matches('[data-action="predict-row-confirm"]')) {
     const rowId = e.target.dataset.row;
-    setRowConfirmed(rowId, e.target.checked).then(() => {
-      refreshRow(rowId);
-      if (!rowId.startsWith('G:')) syncCalculatedLabResult(rowId);
-      renderCurrent();
+    setRowConfirmed(model, rowId, e.target.checked).then(() => {
+      refreshRow(model, rowId);
+      if (!rowId.startsWith('G:')) syncCalculatedLabResult(model, rowId);
+      renderAll();
     });
     return;
   }
@@ -953,24 +993,24 @@ function onBodyChange(e) {
     const { segment, element } = e.target.dataset;
     const v = e.target.value === '' ? null : Number(e.target.value);
     if (v == null || Number.isNaN(v)) return;
-    saveTypedValue(segment, element, v).then(() => {
-      refreshSegmentDisplay(segment);
-      renderCurrent();
-      refocus(`[data-action="predict-typed-input"][data-segment="${CSS.escape(segment)}"][data-element="${element}"]`);
+    saveTypedValue(model, segment, element, v).then(() => {
+      refreshSegmentDisplay(model, segment);
+      renderAll();
+      refocus(`[data-gerk="${CSS.escape(model.gerk_code)}"] [data-action="predict-typed-input"][data-segment="${CSS.escape(segment)}"][data-element="${element}"]`);
     });
     return;
   }
   if (e.target.matches('[data-action="predict-value-confirm"]')) {
     const { segment, element } = e.target.dataset;
-    const seg = current.segments.find(s => s.label === segment);
+    const seg = model.segments.find(s => s.label === segment);
     const frozen = seg?.values[element]?.raw;
-    setValueConfirmed(segment, element, e.target.checked, frozen).then(() => { refreshSegmentDisplay(segment); syncCalculatedLabResult(segment); renderCurrent(); });
+    setValueConfirmed(model, segment, element, e.target.checked, frozen).then(() => { refreshSegmentDisplay(model, segment); syncCalculatedLabResult(model, segment); renderAll(); });
     return;
   }
 }
 
-function sharesOf(rowId) {
-  const rv = current.rowValues.get(rowId);
+function sharesOf(model, rowId) {
+  const rv = model.rowValues.get(rowId);
   return rv ? rv.shares : [];
 }
 // Re-renders destroy and rebuild the whole table, which would otherwise
@@ -981,14 +1021,14 @@ function refocus(selector) {
   const el = els.body.querySelector(selector);
   if (el) { el.focus(); if (el.select) el.select(); }
 }
-function onPctChange(rowId, sourceId, value) {
+function onPctChange(model, rowId, sourceId, value) {
   const pct = value === '' ? 0 : Math.max(0, Number(value) || 0);
-  const shares = sharesOf(rowId).filter(s => s.id !== sourceId);
+  const shares = sharesOf(model, rowId).filter(s => s.id !== sourceId);
   if (pct > 0) shares.push({ id: sourceId, pct });
-  saveRowFormula(rowId, shares).then(() => {
-    refreshRow(rowId);
-    renderCurrent();
-    refocus(`[data-action="predict-pct-input"][data-row="${CSS.escape(rowId)}"][data-source="${CSS.escape(sourceId)}"]`);
+  saveRowFormula(model, rowId, shares).then(() => {
+    refreshRow(model, rowId);
+    renderAll();
+    refocus(`[data-gerk="${CSS.escape(model.gerk_code)}"] [data-action="predict-pct-input"][data-row="${CSS.escape(rowId)}"][data-source="${CSS.escape(sourceId)}"]`);
   });
 }
 
@@ -1073,7 +1113,7 @@ function polygonPath(geojson, project) {
   return outerRings(geojson).map(ring => 'M' + ring.map(pt => project(pt).join(',')).join('L') + 'Z').join(' ');
 }
 
-function renderMapSvg(segments, project, viewSize, kind) {
+function renderMapSvg(model, segments, project, viewSize, kind) {
   const allKa = segments.map(s => s.values.ka?.shown).filter(v => v != null);
   const parts = [];
   for (const seg of segments) {
@@ -1095,9 +1135,9 @@ function renderMapSvg(segments, project, viewSize, kind) {
       }
     }
     const gClasses = [];
-    if (current.pickedRow) {
-      const isTarget = seg.rowId === current.pickedRow;
-      const isSource = sharesOf(current.pickedRow).some(s => s.id === seg.label || (seg.group_id && s.id === `G:${seg.group_id}`));
+    if (model.pickedRow) {
+      const isTarget = seg.rowId === model.pickedRow;
+      const isSource = sharesOf(model, model.pickedRow).some(s => s.id === seg.label || (seg.group_id && s.id === `G:${seg.group_id}`));
       if (isTarget) gClasses.push('predict-hl');
       else if (isSource) gClasses.push('predict-src');
       else gClasses.push('predict-fade');
@@ -1167,8 +1207,8 @@ function renderLegend(kind, segments) {
 // "For each GERK, in this order: 1. per združi group: the group row (only
 // if the group has no lab value), then its members; 2. predicted segments.
 // Lab segments that are not in a group are not rows."
-function orderedMatrixRows() {
-  const segs = current.segments;
+function orderedMatrixRows(model) {
+  const segs = model.segments;
   const rows = [];
   const seenGroups = new Set();
   for (const s of segs) {
@@ -1182,21 +1222,21 @@ function orderedMatrixRows() {
   for (const s of segs) if (s.role === 'predicted') rows.push(s);
   return rows;
 }
-function orderedTableRows() {
-  const matrixRows = orderedMatrixRows();
+function orderedTableRows(model) {
+  const matrixRows = orderedMatrixRows(model);
   const matrixIds = new Set(matrixRows.map(r => r.rowId));
-  const labRows = current.segments.filter(s => s.role === 'lab');
+  const labRows = model.segments.filter(s => s.role === 'lab');
   return [...matrixRows, ...labRows.filter(s => !matrixIds.has(s.label))];
 }
 
 // ── Matrix table (always visible — not a popup) ──────────────
-function renderMatrixTable() {
-  const rows = orderedMatrixRows();
+function renderMatrixTable(model) {
+  const rows = orderedMatrixRows(model);
   if (!rows.length) return '';
-  const sources = [...current.ownSources].sort((a, b) => (a.id.startsWith('G:') ? 0 : 1) - (b.id.startsWith('G:') ? 0 : 1));
+  const sources = [...model.ownSources].sort((a, b) => (a.id.startsWith('G:') ? 0 : 1) - (b.id.startsWith('G:') ? 0 : 1));
   const confirmedCount = rows.filter(r => r.confirmed).length;
   const head = `<tr><th>Segment</th>${sources.map(s => `<th>${esc(s.label)}</th>`).join('')}<th class="predict-ok">Potrdi</th></tr>`;
-  const body = rows.map(r => renderMatrixRow(r, sources)).join('');
+  const body = rows.map(r => renderMatrixRow(model, r, sources)).join('');
   return `
     <p class="predict-hint">${confirmedCount} od ${rows.length} vrstic potrjenih</p>
     <div class="predict-values-wrap"><table class="predict-t">
@@ -1204,16 +1244,16 @@ function renderMatrixTable() {
       <tbody>${body}</tbody>
     </table></div>`;
 }
-function renderMatrixRow(r, sources) {
+function renderMatrixRow(model, r, sources) {
   const isMember = r.role === 'member';
-  const picked = current.pickedRow === r.rowId;
+  const picked = model.pickedRow === r.rowId;
   const locked = r.confirmed;
-  const rv = isMember ? null : current.rowValues.get(r.rowId);
+  const rv = isMember ? null : model.rowValues.get(r.rowId);
   const shareMap = new Map((rv?.shares || []).map(s => [s.id, s.pct]));
   const cells = sources.map(s => {
     if (isMember) {
       if (s.id === `G:${r.group_id}`) {
-        const groupArea = current.segments.filter(x => x.group_id === r.group_id && x.role === 'member').reduce((a, m) => a + (Number(m.area_ha) || 0), 0);
+        const groupArea = model.segments.filter(x => x.group_id === r.group_id && x.role === 'member').reduce((a, m) => a + (Number(m.area_ha) || 0), 0);
         const pct = groupArea > 0 ? Math.round((Number(r.area_ha) || 0) / groupArea * 100) : 100;
         return `<td class="is-member">bal ${pct}%</td>`;
       }
@@ -1237,8 +1277,8 @@ function renderMatrixRow(r, sources) {
 }
 
 // ── Values table ─────────────────────────────────────────────
-function renderValuesTable() {
-  const rows = orderedTableRows();
+function renderValuesTable(model) {
+  const rows = orderedTableRows(model);
   const head = `<tr><th>Segment</th><th>Kind</th><th>Ha</th><th>VRA</th>${ELEMENTS.map(el => `<th>${esc(el.label)}</th>`).join('')}</tr>`;
   const body = rows.map(s => {
     const kindBadge = s.role === 'lab' ? `<span class="predict-k k-lab">LAB</span>`
@@ -1265,9 +1305,12 @@ function renderValuesTable() {
 function fmtVal(v) { return v == null ? '—' : String(v); }
 
 // ── Render ───────────────────────────────────────────────────
-function renderCurrent() {
-  const { gerk_code, farmer, country, segments } = current;
-  const matrixRows = orderedMatrixRows();
+// Builds one GERK's full card (head + maps + matrix + values table) as an
+// HTML string — `data-gerk` on the root lets event delegation resolve which
+// model a click/change belongs to when several cards are on screen at once.
+function renderGerkCard(model) {
+  const { gerk_code, farmer, country, segments } = model;
+  const matrixRows = orderedMatrixRows(model);
   const confirmedCount = matrixRows.filter(s => s.confirmed).length;
   const realSegments = segments.filter(s => s.role !== 'group');
   const totalArea = realSegments.reduce((a, s) => a + (Number(s.area_ha) || 0), 0);
@@ -1277,22 +1320,36 @@ function renderCurrent() {
   const mapsHtml = MAP_KINDS.map(m => `
     <figure class="predict-map">
       <figcaption>${esc(m.label)}${m.unit ? `<small>${esc(m.unit)}</small>` : ''}</figcaption>
-      <div class="predict-map-frame">${renderMapSvg(geoSegments, project, viewSize, m.key)}</div>
+      <div class="predict-map-frame">${renderMapSvg(model, geoSegments, project, viewSize, m.key)}</div>
       ${renderLegend(m.key, segments)}
     </figure>`).join('');
 
-  els.body.innerHTML = `
-    <div class="predict-card">
+  const resetArmed = model.resetArmedAt && (Date.now() - model.resetArmedAt <= 4000);
+
+  return `
+    <div class="predict-card" id="predict-gerk-${esc(gerk_code)}" data-gerk="${esc(gerk_code)}">
       <div class="predict-head">
         <strong>GERK ${esc(gerk_code)}</strong>
         <span>${fmtVal(roundShown(totalArea))} ha · ${realSegments.length} segmentov · ${esc(farmer || '—')} · ${esc(country)}</span>
         <span class="predict-prog">${confirmedCount} od ${matrixRows.length} vrstic potrjenih</span>
+        <button type="button" class="predict-btn predict-btn--warn predict-btn--sm" data-action="predict-reset-gerk">${resetArmed ? 'Res ponastaviti? (klikni še enkrat)' : 'Ponastavi GERK'}</button>
       </div>
       <div class="predict-maps${bigMaps ? ' predict-maps--big' : ''}">${mapsHtml}</div>
       <p class="predict-hint">Poudarjeno = laboratorijska vrednost. Ležeče = izračunana (model), z vgrajenim ±5 % razponom. Klikni vrstico v spodnji tabeli za urejanje virov.</p>
-      ${renderMatrixTable()}
-      ${renderValuesTable()}
+      ${renderMatrixTable(model)}
+      ${renderValuesTable(model)}
     </div>`;
+}
+// Renders every open GERK's card on one screen — a single-GERK pick is just
+// the one-entry case of this. A farmer with several GERKs gets a small jump
+// nav so a long stacked screen stays navigable.
+function renderAll() {
+  if (!models || !models.size) return;
+  const list = [...models.values()];
+  const jumpNav = list.length > 1
+    ? `<nav class="predict-jumpnav">${list.map(m => `<a href="#predict-gerk-${esc(m.gerk_code)}">${esc(m.gerk_code)}</a>`).join('')}</nav>`
+    : '';
+  els.body.innerHTML = jumpNav + list.map(renderGerkCard).join('');
 }
 
 // ── CSV export (§5 Buttons / "Export CSV columns") ───────────
@@ -1300,32 +1357,36 @@ function csvEscape(v) {
   const s = String(v ?? '');
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
-function exportCsv() {
-  const { gerk_code, farmer, segments, rowState, typedState } = current;
+function exportAllCsv() {
+  if (!models || !models.size) return;
   const header = ['gerk', 'farmer', 'row', 'kind', 'confirmed', 'confirmed_at', 'by', 'formula', ...ELEMENTS.map(e => e.label), 'formula_json'];
   const lines = [header];
-  const byLabel = new Map(segments.map(s => [s.label, s]));
+  const list = [...models.values()];
 
-  for (const [rowId, st] of rowState.entries()) {
-    const label = rowLabel(rowId);
-    const seg = byLabel.get(label) ?? segments.find(s => s.rowId === rowId);
-    const formulaStr = (st.sources || []).map(s => `${s.share}% ${rowLabel(s.source_id)}`).join(' + ');
-    const vals = ELEMENTS.map(e => seg?.values?.[e.key]?.shown ?? '');
-    lines.push([gerk_code, farmer, label, 'mix', st.confirmed ? 'true' : 'false', st.confirmedAt ?? '', st.confirmedBy ?? '', formulaStr, ...vals, JSON.stringify(st.sources || [])]);
-  }
-  for (const [key, st] of typedState.entries()) {
-    const [segment, element] = key.split(':');
-    const seg = byLabel.get(segment);
-    const vals = ELEMENTS.map(e => seg?.values?.[e.key]?.shown ?? '');
-    if (st.confirmed) lines.push([gerk_code, farmer, segment, `C:${segment}:${element.toUpperCase()}`, 'true', '', '', st.confirmedValue, ...vals, '']);
-    else if (st.typed) lines.push([gerk_code, farmer, segment, `V:${segment}:${element.toUpperCase()}`, 'false', '', '', st.typedValue, ...vals, '']);
+  for (const { gerk_code, farmer, segments, rowState, typedState } of list) {
+    const byLabel = new Map(segments.map(s => [s.label, s]));
+    for (const [rowId, st] of rowState.entries()) {
+      const label = rowLabel(rowId);
+      const seg = byLabel.get(label) ?? segments.find(s => s.rowId === rowId);
+      const formulaStr = (st.sources || []).map(s => `${s.share}% ${rowLabel(s.source_id)}`).join(' + ');
+      const vals = ELEMENTS.map(e => seg?.values?.[e.key]?.shown ?? '');
+      lines.push([gerk_code, farmer, label, 'mix', st.confirmed ? 'true' : 'false', st.confirmedAt ?? '', st.confirmedBy ?? '', formulaStr, ...vals, JSON.stringify(st.sources || [])]);
+    }
+    for (const [key, st] of typedState.entries()) {
+      const [segment, element] = key.split(':');
+      const seg = byLabel.get(segment);
+      const vals = ELEMENTS.map(e => seg?.values?.[e.key]?.shown ?? '');
+      if (st.confirmed) lines.push([gerk_code, farmer, segment, `C:${segment}:${element.toUpperCase()}`, 'true', '', '', st.confirmedValue, ...vals, '']);
+      else if (st.typed) lines.push([gerk_code, farmer, segment, `V:${segment}:${element.toUpperCase()}`, 'false', '', '', st.typedValue, ...vals, '']);
+    }
   }
 
   const csv = lines.map(row => row.map(csvEscape).join(',')).join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url; a.download = `napovedni-model-${gerk_code}.csv`;
+  const name = list.length === 1 ? list[0].gerk_code : (list[0].farmer ? list[0].farmer.replace(/[^\w-]+/g, '_') : 'vec-gerkov');
+  a.href = url; a.download = `napovedni-model-${name}.csv`;
   document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(url);
 }
