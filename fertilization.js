@@ -46,6 +46,23 @@ const els = {
   labMode: document.getElementById('fertLabMode'),
   labStatusFilterBtn: document.getElementById('fertLabStatusFilterBtn'),
   labStatusFilterMenu: document.getElementById('fertLabStatusFilterMenu'),
+  labStatusFilterSearch: document.getElementById('fertLabStatusFilterSearch'),
+  labStatusSelectAllCb: document.getElementById('fertLabStatusSelectAllCb'),
+  labCustomerFilterBtn: document.getElementById('fertLabCustomerFilterBtn'),
+  labCustomerFilterMenu: document.getElementById('fertLabCustomerFilterMenu'),
+  labCustomerFilterSearch: document.getElementById('fertLabCustomerFilterSearch'),
+  labCustomerSelectAllCb: document.getElementById('fertLabCustomerSelectAllCb'),
+  labCustomerFilterList: document.getElementById('fertLabCustomerFilterList'),
+  labOrderFilterBtn: document.getElementById('fertLabOrderFilterBtn'),
+  labOrderFilterMenu: document.getElementById('fertLabOrderFilterMenu'),
+  labOrderFilterSearch: document.getElementById('fertLabOrderFilterSearch'),
+  labOrderSelectAllCb: document.getElementById('fertLabOrderSelectAllCb'),
+  labOrderFilterList: document.getElementById('fertLabOrderFilterList'),
+  labGerkFilterBtn: document.getElementById('fertLabGerkFilterBtn'),
+  labGerkFilterMenu: document.getElementById('fertLabGerkFilterMenu'),
+  labGerkFilterSearch: document.getElementById('fertLabGerkFilterSearch'),
+  labGerkSelectAllCb: document.getElementById('fertLabGerkSelectAllCb'),
+  labGerkFilterList: document.getElementById('fertLabGerkFilterList'),
   labNotice: document.getElementById('fertLabNotice'),
   labHead: document.getElementById('fertLabHead'),
   labRows: document.getElementById('fertLabRows'),
@@ -78,6 +95,9 @@ let labAllRows = []; // "linked" mode's real row set — see loadQualifyingSegme
 let labLoaded = false;
 let labMode = 'linked';   // Analize tal: 'linked' (default) | 'unlinked'
 let labStatusFilterValues = new Set(); // Analize tal — Status filter, multiselect; empty = vsi (Matej, 2026-12-16: "Vir" -> "Status" + multiselect)
+let labCustomerFilterValues = new Set(); // Analize tal — Stranka filter, multiselect; empty = vse
+let labOrderFilterValues = new Set();    // Analize tal — Delovni nalog filter, multiselect; empty = vsi
+let labGerkFilterValues = new Set();     // Analize tal — GERK filter, multiselect; empty = vsi
 let selectedLabIds = new Set(); // Analize tal — rows picked for the Izvoz action (Matej, 2026-12-16)
 let labPlans = new Map(); // delovni_nalog_gerk_id → newest live plan; null = failed to load
 let settingsLoaded = false;
@@ -208,6 +228,7 @@ async function loadLabResults() {
   labLoaded = true;
   const stillThere = new Set([...labAllRows, ...labResults].map(r => r.id));
   for (const id of selectedLabIds) if (!stillThere.has(id)) selectedLabIds.delete(id);
+  populateLabFilters();
   renderLabResults();
   updateLabSelectionBar();
 }
@@ -427,16 +448,20 @@ function renderLabResults() {
 
   const rows = (labMode === 'unlinked' ? labResults.filter(r => labMatchState(r) !== 'linked') : labAllRows).filter(r => {
     if (labStatusFilterValues.size && !labStatusFilterValues.has(labSourceKind(r))) return false;
-    if (!query) return true;
     const g = labGerk(r);
+    if (labCustomerFilterValues.size && !labCustomerFilterValues.has(customerName(g?.delovni_nalogi?.customers))) return false;
+    if (labOrderFilterValues.size && !labOrderFilterValues.has(g?.delovni_nalogi?.stevilka)) return false;
+    if (labGerkFilterValues.size && !labGerkFilterValues.has(g?.gerk_code)) return false;
+    if (!query) return true;
     const hay = [r.sample_no, r.lab_sample_code, g?.gerk_code, customerName(g?.delovni_nalogi?.customers), g?.delovni_nalogi?.stevilka, r.lab_import_file?.file_name].join(' ').toLowerCase();
     return hay.includes(query);
   });
 
+  const anyFilterActive = labStatusFilterValues.size || labCustomerFilterValues.size || labOrderFilterValues.size || labGerkFilterValues.size;
   const cols = labColumns();
   if (!rows.length) {
     const empty = !labResults.length ? 'Še ni uvoženih rezultatov — klikni ⬆ Uvoz Excel.'
-      : query || labStatusFilterValues.size ? 'Ni zadetkov.'
+      : query || anyFilterActive ? 'Ni zadetkov.'
       : labMode === 'linked' ? 'Noben nalog še nima rezultata, povezanega z vzorcem.' : 'Vsi rezultati so povezani z vzorci.';
     els.labRows.innerHTML = `<tr><td colspan="${cols.length + 1}" class="fert-empty">${empty}</td></tr>`;
     updateLabSelectAllState([]);
@@ -453,28 +478,150 @@ function renderLabResults() {
 els.labSearch.addEventListener('input', renderLabResults);
 els.labMode.addEventListener('change', () => { labMode = els.labMode.value; renderLabResults(); });
 
-// Status filter — same multi-select dropdown pattern as woStatusFilterBtn/Menu
-// (Delovni nalogi): empty = vsi, click toggles the menu, a click inside it
-// doesn't bubble to the document-wide close listener.
+// Four multi-select dropdown filters — same woStatusFilterBtn/Menu pattern as
+// Delovni nalogi, each with a pinned "Izberi vse" row and a free-text search
+// over its own option list (Matej, 2026-12-16: "vsi naj imajo izberi vse,
+// multi-select, in iskanje"). Status's options are fixed (5 checkboxes
+// already in the HTML); Stranka/Delovni nalog/GERK are rebuilt from whatever
+// is actually in the data — see populateLabDynamicFilter() below.
+function closeAllLabFilterMenus() {
+  els.labStatusFilterMenu.hidden = true;
+  els.labCustomerFilterMenu.hidden = true;
+  els.labOrderFilterMenu.hidden = true;
+  els.labGerkFilterMenu.hidden = true;
+}
+document.addEventListener('click', closeAllLabFilterMenus);
+function wireLabFilterToggle(btn, menu) {
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const wasHidden = menu.hidden;
+    closeAllLabFilterMenus();
+    menu.hidden = !wasHidden;
+  });
+  menu.addEventListener('click', e => e.stopPropagation());
+}
+wireLabFilterToggle(els.labStatusFilterBtn, els.labStatusFilterMenu);
+wireLabFilterToggle(els.labCustomerFilterBtn, els.labCustomerFilterMenu);
+wireLabFilterToggle(els.labOrderFilterBtn, els.labOrderFilterMenu);
+wireLabFilterToggle(els.labGerkFilterBtn, els.labGerkFilterMenu);
+
+// Free-text search inside a dropdown just hides/shows its own checklist rows —
+// re-queried live on every keystroke, so it still works after the dynamic
+// filters rebuild their checklist's innerHTML on reload.
+function wireLabFilterSearch(searchInput, checklistEl) {
+  searchInput.addEventListener('input', () => {
+    const q = searchInput.value.trim().toLowerCase();
+    checklistEl.querySelectorAll(':scope > .wo-gerk-check-item').forEach(item => {
+      item.hidden = q !== '' && !item.textContent.toLowerCase().includes(q);
+    });
+  });
+}
+function syncLabFilterSelectAllCb(selectAllCb, cbs) {
+  const total = cbs.length;
+  const selected = cbs.filter(cb => cb.checked).length;
+  selectAllCb.checked = total > 0 && selected === total;
+  selectAllCb.indeterminate = selected > 0 && selected < total;
+}
+
+// Status — fixed options already in the HTML.
 const LAB_STATUS_FILTER_LABELS = { missing: '⚠ Manjka', calculated: '⚙ Izračunano', imported: 'Uvoženo', manual: '✓ Ročno', skipped: 'Ne pobereš' };
 function updateLabStatusFilterButtonLabel() {
   const n = labStatusFilterValues.size;
   els.labStatusFilterBtn.textContent = n === 0 ? 'Vsi statusi' : n === 1 ? LAB_STATUS_FILTER_LABELS[[...labStatusFilterValues][0]] : `${n} statusi`;
 }
-els.labStatusFilterBtn.addEventListener('click', e => {
-  e.stopPropagation();
-  els.labStatusFilterMenu.hidden = !els.labStatusFilterMenu.hidden;
-});
-els.labStatusFilterMenu.addEventListener('click', e => e.stopPropagation());
-document.addEventListener('click', () => { els.labStatusFilterMenu.hidden = true; });
-els.labStatusFilterMenu.querySelectorAll('.fert-lab-status-filter-cb').forEach(cb => {
+const labStatusFilterCbs = () => [...els.labStatusFilterMenu.querySelectorAll('.fert-lab-status-filter-cb')];
+wireLabFilterSearch(els.labStatusFilterSearch, els.labStatusFilterMenu.querySelector('.wo-gerk-checklist'));
+labStatusFilterCbs().forEach(cb => {
   cb.addEventListener('change', () => {
     if (cb.checked) labStatusFilterValues.add(cb.value);
     else labStatusFilterValues.delete(cb.value);
+    syncLabFilterSelectAllCb(els.labStatusSelectAllCb, labStatusFilterCbs());
     updateLabStatusFilterButtonLabel();
     renderLabResults();
   });
 });
+els.labStatusSelectAllCb.addEventListener('change', () => {
+  labStatusFilterCbs().forEach(cb => {
+    cb.checked = els.labStatusSelectAllCb.checked;
+    if (cb.checked) labStatusFilterValues.add(cb.value);
+    else labStatusFilterValues.delete(cb.value);
+  });
+  els.labStatusSelectAllCb.indeterminate = false;
+  updateLabStatusFilterButtonLabel();
+  renderLabResults();
+});
+syncLabFilterSelectAllCb(els.labStatusSelectAllCb, labStatusFilterCbs());
+updateLabStatusFilterButtonLabel();
+
+// Stranka/Delovni nalog/GERK — options rebuilt from labAllRows + labResults
+// combined every time data (re)loads, same "Izberi vse" wiring as above, but
+// the option checkboxes themselves are recreated each call (innerHTML), so
+// their change listener is (re)attached here too; the select-all checkbox is
+// a static element, wired once outside this function.
+function labFilterSourceRows() { return [...labAllRows, ...labResults]; }
+function populateLabDynamicFilter({ values, getValue, listEl, selectAllCb, btnEl, cbClass, allLabel, pluralLabel }) {
+  const names = new Set();
+  for (const r of labFilterSourceRows()) { const v = getValue(r); if (v) names.add(v); }
+  const sorted = [...names].sort((a, b) => a.localeCompare(b, 'sl', { numeric: true }));
+  [...values].forEach(v => { if (!sorted.includes(v)) values.delete(v); });
+  listEl.innerHTML = sorted.map(name => `
+    <label class="wo-gerk-check-item">
+      <input type="checkbox" class="${cbClass}" value="${esc(name)}" ${values.has(name) ? 'checked' : ''}>
+      <span class="wo-gerk-check-code">${esc(name)}</span>
+    </label>`).join('');
+  const cbs = () => [...listEl.querySelectorAll(`.${cbClass}`)];
+  cbs().forEach(cb => {
+    cb.addEventListener('change', () => {
+      if (cb.checked) values.add(cb.value);
+      else values.delete(cb.value);
+      syncLabFilterSelectAllCb(selectAllCb, cbs());
+      updateLabDynamicFilterButtonLabel(btnEl, values, allLabel, pluralLabel);
+      renderLabResults();
+    });
+  });
+  syncLabFilterSelectAllCb(selectAllCb, cbs());
+  updateLabDynamicFilterButtonLabel(btnEl, values, allLabel, pluralLabel);
+}
+function updateLabDynamicFilterButtonLabel(btnEl, values, allLabel, pluralLabel) {
+  const n = values.size;
+  btnEl.textContent = n === 0 ? allLabel : n === 1 ? [...values][0] : `${n} ${pluralLabel}`;
+  btnEl.title = n > 1 ? [...values].join(', ') : '';
+}
+wireLabFilterSearch(els.labCustomerFilterSearch, els.labCustomerFilterList);
+wireLabFilterSearch(els.labOrderFilterSearch, els.labOrderFilterList);
+wireLabFilterSearch(els.labGerkFilterSearch, els.labGerkFilterList);
+els.labCustomerSelectAllCb.addEventListener('change', () => {
+  const cbs = [...els.labCustomerFilterList.querySelectorAll('.fert-lab-customer-filter-cb')];
+  cbs.forEach(cb => { cb.checked = els.labCustomerSelectAllCb.checked; if (cb.checked) labCustomerFilterValues.add(cb.value); else labCustomerFilterValues.delete(cb.value); });
+  els.labCustomerSelectAllCb.indeterminate = false;
+  updateLabDynamicFilterButtonLabel(els.labCustomerFilterBtn, labCustomerFilterValues, 'Vse stranke', 'strank');
+  renderLabResults();
+});
+els.labOrderSelectAllCb.addEventListener('change', () => {
+  const cbs = [...els.labOrderFilterList.querySelectorAll('.fert-lab-order-filter-cb')];
+  cbs.forEach(cb => { cb.checked = els.labOrderSelectAllCb.checked; if (cb.checked) labOrderFilterValues.add(cb.value); else labOrderFilterValues.delete(cb.value); });
+  els.labOrderSelectAllCb.indeterminate = false;
+  updateLabDynamicFilterButtonLabel(els.labOrderFilterBtn, labOrderFilterValues, 'Vsi nalogi', 'nalogov');
+  renderLabResults();
+});
+els.labGerkSelectAllCb.addEventListener('change', () => {
+  const cbs = [...els.labGerkFilterList.querySelectorAll('.fert-lab-gerk-filter-cb')];
+  cbs.forEach(cb => { cb.checked = els.labGerkSelectAllCb.checked; if (cb.checked) labGerkFilterValues.add(cb.value); else labGerkFilterValues.delete(cb.value); });
+  els.labGerkSelectAllCb.indeterminate = false;
+  updateLabDynamicFilterButtonLabel(els.labGerkFilterBtn, labGerkFilterValues, 'Vsi GERK-i', 'GERK-ov');
+  renderLabResults();
+});
+function populateLabFilters() {
+  populateLabDynamicFilter({ values: labCustomerFilterValues, getValue: r => customerName(labGerk(r)?.delovni_nalogi?.customers),
+    listEl: els.labCustomerFilterList, selectAllCb: els.labCustomerSelectAllCb, btnEl: els.labCustomerFilterBtn,
+    cbClass: 'fert-lab-customer-filter-cb', allLabel: 'Vse stranke', pluralLabel: 'strank' });
+  populateLabDynamicFilter({ values: labOrderFilterValues, getValue: r => labGerk(r)?.delovni_nalogi?.stevilka,
+    listEl: els.labOrderFilterList, selectAllCb: els.labOrderSelectAllCb, btnEl: els.labOrderFilterBtn,
+    cbClass: 'fert-lab-order-filter-cb', allLabel: 'Vsi nalogi', pluralLabel: 'nalogov' });
+  populateLabDynamicFilter({ values: labGerkFilterValues, getValue: r => labGerk(r)?.gerk_code,
+    listEl: els.labGerkFilterList, selectAllCb: els.labGerkSelectAllCb, btnEl: els.labGerkFilterBtn,
+    cbClass: 'fert-lab-gerk-filter-cb', allLabel: 'Vsi GERK-i', pluralLabel: 'GERK-ov' });
+}
 
 // Manual link: list every sample carrying this number and let the admin pick.
 els.labRows.addEventListener('click', async event => {

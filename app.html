@@ -354,10 +354,17 @@
               </select>
             </label>
             <!-- Multi-select, same pattern as woStatusFilterBtn/Menu (Delovni nalogi) —
-                 renamed from "Vir" to "Status" + multiselect (Matej, 2026-12-16). -->
+                 renamed from "Vir" to "Status" + multiselect (Matej, 2026-12-16); search
+                 box + "Izberi vse" added alongside Stranka/Delovni nalog/GERK below
+                 (Matej, 2026-12-16: "vsi naj imajo izberi vse, multi-select, in iskanje"). -->
             <div class="wo-status-filter-wrap">
               <button type="button" id="fertLabStatusFilterBtn" class="btn btn-secondary btn-sm wo-status-filter-btn">Vsi statusi</button>
-              <div id="fertLabStatusFilterMenu" class="wo-status-filter-menu" hidden>
+              <div id="fertLabStatusFilterMenu" class="wo-status-filter-menu fert-filter-menu--wide" hidden>
+                <input type="text" id="fertLabStatusFilterSearch" class="field-input fert-filter-search" placeholder="Išči status …">
+                <label class="wo-gerk-check-item wo-gerk-check-item--pinned">
+                  <input type="checkbox" id="fertLabStatusSelectAllCb">
+                  <span class="wo-gerk-check-code">Izberi vse</span>
+                </label>
                 <div class="wo-gerk-checklist">
                   <label class="wo-gerk-check-item">
                     <input type="checkbox" class="fert-lab-status-filter-cb" value="missing">
@@ -380,6 +387,42 @@
                     <span class="wo-gerk-check-code">Ne pobereš</span>
                   </label>
                 </div>
+              </div>
+            </div>
+            <!-- Dynamic multi-select filters — options rebuilt from the data itself
+                 (same component/pattern as reportsCustomerFilter in app.js), each with
+                 its own "Izberi vse" + free-text search over its own option list. -->
+            <div class="wo-status-filter-wrap">
+              <button type="button" id="fertLabCustomerFilterBtn" class="btn btn-secondary btn-sm wo-status-filter-btn fert-filter-btn">Vse stranke</button>
+              <div id="fertLabCustomerFilterMenu" class="wo-status-filter-menu fert-filter-menu--wide" hidden>
+                <input type="text" id="fertLabCustomerFilterSearch" class="field-input fert-filter-search" placeholder="Išči stranko …">
+                <label class="wo-gerk-check-item wo-gerk-check-item--pinned">
+                  <input type="checkbox" id="fertLabCustomerSelectAllCb">
+                  <span class="wo-gerk-check-code">Izberi vse</span>
+                </label>
+                <div class="wo-gerk-checklist" id="fertLabCustomerFilterList"></div>
+              </div>
+            </div>
+            <div class="wo-status-filter-wrap">
+              <button type="button" id="fertLabOrderFilterBtn" class="btn btn-secondary btn-sm wo-status-filter-btn fert-filter-btn">Vsi nalogi</button>
+              <div id="fertLabOrderFilterMenu" class="wo-status-filter-menu fert-filter-menu--wide" hidden>
+                <input type="text" id="fertLabOrderFilterSearch" class="field-input fert-filter-search" placeholder="Išči nalog …">
+                <label class="wo-gerk-check-item wo-gerk-check-item--pinned">
+                  <input type="checkbox" id="fertLabOrderSelectAllCb">
+                  <span class="wo-gerk-check-code">Izberi vse</span>
+                </label>
+                <div class="wo-gerk-checklist" id="fertLabOrderFilterList"></div>
+              </div>
+            </div>
+            <div class="wo-status-filter-wrap">
+              <button type="button" id="fertLabGerkFilterBtn" class="btn btn-secondary btn-sm wo-status-filter-btn fert-filter-btn">Vsi GERK-i</button>
+              <div id="fertLabGerkFilterMenu" class="wo-status-filter-menu fert-filter-menu--wide" hidden>
+                <input type="text" id="fertLabGerkFilterSearch" class="field-input fert-filter-search" placeholder="Išči GERK …">
+                <label class="wo-gerk-check-item wo-gerk-check-item--pinned">
+                  <input type="checkbox" id="fertLabGerkSelectAllCb">
+                  <span class="wo-gerk-check-code">Izberi vse</span>
+                </label>
+                <div class="wo-gerk-checklist" id="fertLabGerkFilterList"></div>
               </div>
             </div>
           </div>

@@ -1848,6 +1848,19 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
   text-overflow: ellipsis;
 }
 
+/* Generic wide multi-select dropdown with a pinned "Izberi vse" row and a
+   free-text search above a scrolling checklist — Analize tal's Status/
+   Stranka/Delovni nalog/GERK filters (Matej, 2026-12-16). */
+.fert-filter-menu--wide { width: 240px; }
+.fert-filter-menu--wide .wo-gerk-checklist { max-height: 220px; overflow-y: auto; border: none; margin-bottom: 0; }
+.wo-gerk-check-item--pinned {
+  font-weight: 700;
+  border-bottom: 1.5px solid var(--border);
+  margin-bottom: 4px;
+}
+.fert-filter-search { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+.fert-filter-btn { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .wo-search-input {
   width: 140px;
   height: 34px;
