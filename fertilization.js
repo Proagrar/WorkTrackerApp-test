@@ -212,9 +212,11 @@ async function loadLabResults() {
   updateLabSelectionBar();
 }
 
-// Builds labAllRows: one row per non-skipped segment of every order that has
-// at least one segment already matched to a lab_soil_result — the real
-// result row where one exists, a synthetic "missing" placeholder otherwise.
+// Builds labAllRows: one row per segment of every order that has at least
+// one segment already matched to a lab_soil_result — the real result row
+// where one exists, a synthetic "missing" placeholder otherwise. A "ne
+// pobereš" segment still gets a row (Matej, 2026-12-16) — labSourceKind()
+// recognizes sampling_note and shows it as its own status, not as "Manjka".
 async function loadQualifyingSegments() {
   const resultByVzorec = new Map();
   for (const r of labResults) if (r.vzorec_id) resultByVzorec.set(r.vzorec_id, r);
@@ -229,12 +231,11 @@ async function loadQualifyingSegments() {
   const rows = [];
   for (const g of (data ?? [])) {
     for (const s of (g.delovni_nalogi_vzorci ?? [])) {
-      if (s.sampling_note === 'ne pobereš') continue; // never sampled on purpose — not a real gap
       const result = resultByVzorec.get(s.id);
       rows.push(result
-        ? { ...result, gerk: g, isMissing: false, isManual: !result.import_file_id }
+        ? { ...result, gerk: g, isMissing: false, isManual: !result.import_file_id, sampling_note: s.sampling_note }
         : { id: `missing:${s.id}`, sample_no: s.sample_no, lab_sample_code: null, ph_kcl: null, p2o5: null, k2o: null, humus_pct: null, mg: null,
-            raw_values: null, analysis_date: null, lab_import_file: null, import_file_id: null, is_calculated: false, vzorec_id: s.id, gerk: g, isMissing: true, isManual: false });
+            raw_values: null, analysis_date: null, lab_import_file: null, import_file_id: null, is_calculated: false, vzorec_id: s.id, gerk: g, isMissing: true, isManual: false, sampling_note: s.sampling_note });
     }
   }
   labAllRows = rows;
@@ -289,6 +290,7 @@ function labPlanCell(r) {
 // filter (Matej, 2026-12-16: "radi bi filtrirali samo tiste, ki imajo
 // 'izračunano'") matches exactly what the column already shows.
 function labSourceKind(r) {
+  if (r.sampling_note === 'ne pobereš') return 'skipped';
   if (r.isMissing) return 'missing';
   if (r.is_calculated) return 'calculated';
   if (r.lab_import_file) return 'imported';
@@ -315,7 +317,9 @@ const LAB_VALUE_COLUMNS = [
   { key: 'file',  label: 'Vir', value: r => r.lab_import_file?.file_name,
     render: r => {
       const kind = labSourceKind(r);
-      const badge = kind === 'missing'
+      const badge = kind === 'skipped'
+        ? `<span class="fert-badge fert-badge--neutral" title="Segment je namenoma označen, da se ne pobere — ni pravega rezultata pričakovati">Ne pobereš</span>`
+        : kind === 'missing'
         ? `<span class="fert-badge fert-badge--danger" title="Nalog ima že vsaj en rezultat, ta segment pa ga še nima">⚠ Manjka</span>`
         : kind === 'calculated'
           ? `<span class="fert-badge fert-badge--warn" title="Ni pravi laboratorijski rezultat — napovedana in potrjena vrednost iz Napovednega modela">⚙ Izračunano</span>`
@@ -409,7 +413,7 @@ function labMatchState(row) {
 function renderLabResults() {
   const query = els.labSearch.value.trim().toLowerCase();
   const unlinkedCount = labResults.filter(r => labMatchState(r) !== 'linked').length;
-  const missingCount = labAllRows.filter(r => r.isMissing).length;
+  const missingCount = labAllRows.filter(r => labSourceKind(r) === 'missing').length;
   els.labMode.options[0].textContent = `Vsi segmenti (${labAllRows.length})`;
   els.labMode.options[1].textContent = `Nepovezani (${unlinkedCount})`;
   if (!labColumns().some(c => c.key === labSortKey)) { labSortKey = 'order'; labSortDir = 'desc'; }
@@ -452,7 +456,7 @@ els.labMode.addEventListener('change', () => { labMode = els.labMode.value; rend
 // Status filter — same multi-select dropdown pattern as woStatusFilterBtn/Menu
 // (Delovni nalogi): empty = vsi, click toggles the menu, a click inside it
 // doesn't bubble to the document-wide close listener.
-const LAB_STATUS_FILTER_LABELS = { missing: '⚠ Manjka', calculated: '⚙ Izračunano', imported: 'Uvoženo', manual: '✓ Ročno' };
+const LAB_STATUS_FILTER_LABELS = { missing: '⚠ Manjka', calculated: '⚙ Izračunano', imported: 'Uvoženo', manual: '✓ Ročno', skipped: 'Ne pobereš' };
 function updateLabStatusFilterButtonLabel() {
   const n = labStatusFilterValues.size;
   els.labStatusFilterBtn.textContent = n === 0 ? 'Vsi statusi' : n === 1 ? LAB_STATUS_FILTER_LABELS[[...labStatusFilterValues][0]] : `${n} statusi`;

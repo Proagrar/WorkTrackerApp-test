@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.211';
+const APP_VERSION = 'v4.213';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -4159,17 +4159,8 @@ function exportSelectedGerksToShapefile(btn) {
   const codes = [...selectedGerkCodes];
   if (!codes.length) return;
 
-  const customerName = (currentDetailWorkOrder.customers?.naziv || currentDetailWorkOrder.customers?.company_name || '').trim();
-  // The GERK code stays in SCHLAGNAME either way — a bare code with no name
-  // is a perfectly normal, long-standing state (Matej, 2026-12-15), not an
-  // error to paper over. A real "+ Ime" field name is appended alongside it
-  // when one exists; never falls back to customerName alone (reverted
-  // 2026-11-14 — DN 150 Zečević hand-types names directly as the gerk_code,
-  // so the code itself already reads as a name there).
-  const gerkLabel = (code) => {
-    const fieldName = fields.find(f => f.code === code)?.name;
-    return (fieldName && fieldName !== code) ? `${code} ${fieldName}` : code;
-  };
+  // SCHLAGNAME is just the bare GERK number from this work order (Matej,
+  // 2026-12-16) — no field name, no customer name appended.
   const zones = currentGerkSegments
     .filter(seg => codes.includes(seg.gerk_code) && seg.segment_geojson)
     .sort((a, b) => a.gerk_code.localeCompare(b.gerk_code, 'sl') || (a.segment_label || '').localeCompare(b.segment_label || '', 'sl'));
@@ -4194,7 +4185,7 @@ function exportSelectedGerksToShapefile(btn) {
     const vzorec = findVzorecForZone(seg);
     rows.push({
       ID: String(id++),
-      SCHLAGNAME: `${gerkLabel(seg.gerk_code)} ${customerName}`.trim(),
+      SCHLAGNAME: seg.gerk_code,
       PROBEDATUM: fmtDateSlashes(vzorec?.sampling_date),
       PROBENUMME: seg.segment_label || '',
       FLAECHE_HA: zoneAreaHa(seg, rings),
@@ -4207,7 +4198,7 @@ function exportSelectedGerksToShapefile(btn) {
 
     rows.push({
       ID: String(id++),
-      SCHLAGNAME: `${gerkLabel(shape.gerk_code)} ${customerName}`.trim(),
+      SCHLAGNAME: shape.gerk_code,
       PROBEDATUM: '',
       PROBENUMME: '',
       FLAECHE_HA: nfPolygonAreaHa(rings),
