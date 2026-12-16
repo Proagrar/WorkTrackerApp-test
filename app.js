@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.215';
+const APP_VERSION = 'v4.216';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -3795,7 +3795,7 @@ function layerGeometry(layer) {
 // otherwise its imported KML zones (a text-named GERK with no
 // registry polygon has only those). A GERK with neither is skipped
 // and called out in the result message rather than silently dropped.
-// Button lives on the order's own modal (next to "Uvozi iz OneSoil"),
+// Button lives on the order's own modal (next to "Prenos iz OneSoil"),
 // not behind the GERK multi-select action bar — no need to pick GERKs
 // first, since in practice this is run on the whole order at once.
 function exportOrderGerksToKml() {
@@ -4743,7 +4743,7 @@ async function onOneSoilImportClick() {
     showKmlImportError(`OneSoil: ${e.message || e}`);
   } finally {
     woOneSoilImportBtn.disabled = false;
-    woOneSoilImportBtn.textContent = 'Uvozi iz OneSoil';
+    woOneSoilImportBtn.textContent = '⬇ Prenos iz OneSoil';
   }
 }
 
@@ -7479,7 +7479,7 @@ async function onNewOneSoilImportClick() {
     showNewKmlImportError(`OneSoil: ${e.message || e}`);
   } finally {
     woNewOneSoilImportBtn.disabled = false;
-    woNewOneSoilImportBtn.textContent = 'Uvozi iz OneSoil';
+    woNewOneSoilImportBtn.textContent = '⬇ Prenos iz OneSoil';
   }
 }
 
