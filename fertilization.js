@@ -307,11 +307,12 @@ function labPlanCell(r) {
     <button type="button" class="btn btn-secondary btn-sm" data-lab-plan-open="${esc(p.id)}">Odpri</button></div></td>`;
 }
 
-// Same priority chain the Vir badge below renders — pulled out so the Vir
-// filter (Matej, 2026-12-16: "radi bi filtrirali samo tiste, ki imajo
-// 'izračunano'") matches exactly what the column already shows.
+// Same priority chain the Status badge below renders — pulled out so the
+// Status filter matches exactly what the column already shows. A "ne
+// pobereš" segment is NOT its own kind (Matej, 2026-12-16: "'ne pobereš'
+// tudi napovedujemo") — the Napovedni model predicts a value for it just
+// like any other segment, so it falls under 'calculated' same as the rest.
 function labSourceKind(r) {
-  if (r.sampling_note === 'ne pobereš') return 'skipped';
   if (r.isMissing) return 'missing';
   if (r.is_calculated) return 'calculated';
   if (r.lab_import_file) return 'imported';
@@ -338,15 +339,13 @@ const LAB_VALUE_COLUMNS = [
   { key: 'file',  label: 'Vir', value: r => r.lab_import_file?.file_name,
     render: r => {
       const kind = labSourceKind(r);
-      const badge = kind === 'skipped'
-        ? `<span class="fert-badge fert-badge--neutral" title="Segment je namenoma označen, da se ne pobere — ni pravega rezultata pričakovati">Ne pobereš</span>`
-        : kind === 'missing'
+      const badge = kind === 'missing'
         ? `<span class="fert-badge fert-badge--danger" title="Nalog ima že vsaj en rezultat, ta segment pa ga še nima">⚠ Manjka</span>`
         : kind === 'calculated'
-          ? `<span class="fert-badge fert-badge--warn" title="Ni pravi laboratorijski rezultat — napovedana in potrjena vrednost iz Napovednega modela">⚙ Izračunano</span>`
+          ? `<span class="fert-badge fert-badge--warn" title="Ni pravi laboratorijski rezultat — napovedana in potrjena vrednost iz Napovednega modela">⚙ Napovedan</span>`
           : kind === 'imported'
             // long names ("Proagrar d.o.o._21.10.2026.xlsx") cut with … — full name + import date on hover
-            ? `<span class="fert-muted fert-ellipsis" title="${esc(`${r.lab_import_file.file_name} · uvoženo ${fmtDate(r.lab_import_file.imported_at)}`)}">${esc(r.lab_import_file.file_name)}</span>`
+            ? `<span class="fert-muted fert-ellipsis" title="${esc(`Uvoženi rezultati analize: ${r.lab_import_file.file_name} · uvoženo ${fmtDate(r.lab_import_file.imported_at)}`)}">${esc(r.lab_import_file.file_name)}</span>`
             : kind === 'manual'
               ? `<span class="fert-badge fert-badge--ok" title="Ni iz uvoza Excel datoteke — vneseno ročno ali prek MCP">✓ Ročno</span>`
               : `<span class="fert-muted">—</span>`;
@@ -524,7 +523,7 @@ function syncLabFilterSelectAllCb(selectAllCb, cbs) {
 }
 
 // Status — fixed options already in the HTML.
-const LAB_STATUS_FILTER_LABELS = { missing: '⚠ Manjka', calculated: '⚙ Izračunano', imported: 'Uvoženo', manual: '✓ Ročno', skipped: 'Ne pobereš' };
+const LAB_STATUS_FILTER_LABELS = { missing: '⚠ Manjka', calculated: '⚙ Napovedan', imported: 'Uvoženi rezultati analize', manual: '✓ Ročno' };
 function updateLabStatusFilterButtonLabel() {
   const n = labStatusFilterValues.size;
   els.labStatusFilterBtn.textContent = n === 0 ? 'Vsi statusi' : n === 1 ? LAB_STATUS_FILTER_LABELS[[...labStatusFilterValues][0]] : `${n} statusi`;
