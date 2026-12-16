@@ -353,6 +353,16 @@
                 <option value="unlinked">Nepovezani</option>
               </select>
             </label>
+            <label class="fert-field fert-field--narrow">
+              <span class="field-label">Vir</span>
+              <select id="fertLabSourceFilter" class="field-input fert-input">
+                <option value="">Vsi</option>
+                <option value="missing">⚠ Manjka</option>
+                <option value="calculated">⚙ Izračunano</option>
+                <option value="imported">Uvoženo</option>
+                <option value="manual">✓ Ročno</option>
+              </select>
+            </label>
           </div>
           <div id="fertLabNotice"></div>
           <div class="reports-table-wrap">
@@ -1141,6 +1151,12 @@
        v4.147 inline header select. Content built by buildFieldSelectionBar()
        in fertilization.js. -->
   <div id="fertFieldSelectionBar" class="wlg-selection-bar"></div>
+
+  <!-- Izračun gnojila — Analize tal: same floating bar, one action (Izvozi) —
+       exports the selected lab_soil_result rows in the lab's own report
+       shape (MINTASZAM…, same as Načrti → Lab results). Content built by
+       buildLabSelectionBar() in fertilization.js (Matej, 2026-12-16). -->
+  <div id="fertLabSelectionBar" class="wlg-selection-bar"></div>
 
   <!-- ── Delete Confirm ──────────────────────────────────────── -->
   <!-- ── Work Order Add / Edit Modal ─────────────────────────── -->

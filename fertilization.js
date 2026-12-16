@@ -44,9 +44,11 @@ const els = {
   importPreview: document.getElementById('fertImportPreview'),
   labSearch: document.getElementById('fertLabSearch'),
   labMode: document.getElementById('fertLabMode'),
+  labSourceFilter: document.getElementById('fertLabSourceFilter'),
   labNotice: document.getElementById('fertLabNotice'),
   labHead: document.getElementById('fertLabHead'),
   labRows: document.getElementById('fertLabRows'),
+  labSelectionBar: document.getElementById('fertLabSelectionBar'),
   labEditModal: document.getElementById('fertLabEditModal'),
   labEditModalClose: document.getElementById('fertLabEditModalClose'),
   labEditSubtitle: document.getElementById('fertLabEditSubtitle'),
@@ -74,6 +76,8 @@ let labResults = [];
 let labAllRows = []; // "linked" mode's real row set — see loadQualifyingSegments()
 let labLoaded = false;
 let labMode = 'linked';   // Analize tal: 'linked' (default) | 'unlinked'
+let labSourceFilter = ''; // Analize tal — Vir filter: '' (vsi) | 'missing' | 'calculated' | 'imported' | 'manual'
+let selectedLabIds = new Set(); // Analize tal — rows picked for the Izvoz action (Matej, 2026-12-16)
 let labPlans = new Map(); // delovni_nalog_gerk_id → newest live plan; null = failed to load
 let settingsLoaded = false;
 let pendingImport = null; // { files: [...parsed] } between preview and confirm
@@ -182,11 +186,12 @@ els.tab.addEventListener('click', () => showView(canLeaveView('lab') ? 'lab' : c
 // match any order sample at all (pre-app sample numbers, other customers)
 // stay reachable under Prikaz: Nepovezani for manual linking.
 async function loadLabResults() {
-  els.labRows.innerHTML = `<tr><td colspan="${labColumns().length}" class="fert-empty">Nalaganje …</td></tr>`;
+  els.labRows.innerHTML = `<tr><td colspan="${labColumns().length + 1}" class="fert-empty">Nalaganje …</td></tr>`;
   const [{ data, error }] = await Promise.all([
     fetchAll(() => supabase
       .from('lab_soil_result')
-      .select('id, sample_no, lab_sample_code, ph_kcl, p2o5, k2o, humus_pct, mg, raw_values, notes, analysis_date, created_at, vzorec_id, import_file_id, is_calculated, '
+      .select('id, sample_no, lab_sample_code, ph_kcl, p2o5, k2o, humus_pct, mg, ka, caco3_pct, no3_no2_n, na, zn, cu, mn, salts_pct, so4_s, fe, '
+        + 'raw_values, notes, analysis_date, created_at, vzorec_id, import_file_id, is_calculated, '
         + 'lab_import_file(file_name, imported_at), '
         + 'delovni_nalogi_vzorci(id, sample_no, delovni_nalogi_gerki(id, gerk_code, field_id, fields(name), delovni_nalogi(id, stevilka, customers(id, naziv, company_name))))')
       .order('created_at', { ascending: false })
@@ -194,13 +199,16 @@ async function loadLabResults() {
     loadLabPlans(),
   ]);
   if (error) {
-    els.labRows.innerHTML = `<tr><td colspan="${labColumns().length}" class="fert-empty fert-error">Napaka pri nalaganju: ${esc(error.message)}</td></tr>`;
+    els.labRows.innerHTML = `<tr><td colspan="${labColumns().length + 1}" class="fert-empty fert-error">Napaka pri nalaganju: ${esc(error.message)}</td></tr>`;
     return;
   }
   labResults = data ?? [];
   await loadQualifyingSegments();
   labLoaded = true;
+  const stillThere = new Set([...labAllRows, ...labResults].map(r => r.id));
+  for (const id of selectedLabIds) if (!stillThere.has(id)) selectedLabIds.delete(id);
   renderLabResults();
+  updateLabSelectionBar();
 }
 
 // Builds labAllRows: one row per non-skipped segment of every order that has
@@ -276,6 +284,17 @@ function labPlanCell(r) {
     <button type="button" class="btn btn-secondary btn-sm" data-lab-plan-open="${esc(p.id)}">Odpri</button></div></td>`;
 }
 
+// Same priority chain the Vir badge below renders — pulled out so the Vir
+// filter (Matej, 2026-12-16: "radi bi filtrirali samo tiste, ki imajo
+// 'izračunano'") matches exactly what the column already shows.
+function labSourceKind(r) {
+  if (r.isMissing) return 'missing';
+  if (r.is_calculated) return 'calculated';
+  if (r.lab_import_file) return 'imported';
+  if (r.isManual) return 'manual';
+  return 'none';
+}
+
 // Column order = table order. `value` feeds the sort: numbers sort as
 // numbers, text with natural number order ("9087" < "12613"); empty values
 // always go last, whichever direction. Same click behavior as the work-order
@@ -294,14 +313,15 @@ const LAB_VALUE_COLUMNS = [
   // normally-imported one.
   { key: 'file',  label: 'Vir', value: r => r.lab_import_file?.file_name,
     render: r => {
-      const badge = r.isMissing
+      const kind = labSourceKind(r);
+      const badge = kind === 'missing'
         ? `<span class="fert-badge fert-badge--danger" title="Nalog ima že vsaj en rezultat, ta segment pa ga še nima">⚠ Manjka</span>`
-        : r.is_calculated
+        : kind === 'calculated'
           ? `<span class="fert-badge fert-badge--warn" title="Ni pravi laboratorijski rezultat — napovedana in potrjena vrednost iz Napovednega modela">⚙ Izračunano</span>`
-          : r.lab_import_file
+          : kind === 'imported'
             // long names ("Proagrar d.o.o._21.10.2026.xlsx") cut with … — full name + import date on hover
             ? `<span class="fert-muted fert-ellipsis" title="${esc(`${r.lab_import_file.file_name} · uvoženo ${fmtDate(r.lab_import_file.imported_at)}`)}">${esc(r.lab_import_file.file_name)}</span>`
-            : r.isManual
+            : kind === 'manual'
               ? `<span class="fert-badge fert-badge--ok" title="Ni iz uvoza Excel datoteke — vneseno ročno ali prek MCP">✓ Ročno</span>`
               : `<span class="fert-muted">—</span>`;
       // Edit button only for a "linked"-mode row (always carries .gerk) —
@@ -351,13 +371,14 @@ function sortLabRows(rows) {
 }
 
 function renderLabHead() {
-  els.labHead.innerHTML = labColumns().map(col => {
-    const active = labSortKey === col.key;
-    const arrow = active ? (labSortDir === 'asc' ? ' ▲' : ' ▼') : '';
-    const ariaSort = active ? (labSortDir === 'asc' ? 'ascending' : 'descending') : 'none';
-    return `<th class="${col.num ? 'fert-num' : ''}" aria-sort="${ariaSort}">`
-      + `<button type="button" class="fert-sort-btn${active ? ' fert-sort-btn--active' : ''}" data-sort="${col.key}">${col.label}${arrow}</button></th>`;
-  }).join('');
+  els.labHead.innerHTML = `<th><input type="checkbox" id="fertLabSelectAllCb" aria-label="Izberi vse"></th>`
+    + labColumns().map(col => {
+      const active = labSortKey === col.key;
+      const arrow = active ? (labSortDir === 'asc' ? ' ▲' : ' ▼') : '';
+      const ariaSort = active ? (labSortDir === 'asc' ? 'ascending' : 'descending') : 'none';
+      return `<th class="${col.num ? 'fert-num' : ''}" aria-sort="${ariaSort}">`
+        + `<button type="button" class="fert-sort-btn${active ? ' fert-sort-btn--active' : ''}" data-sort="${col.key}">${col.label}${arrow}</button></th>`;
+    }).join('');
 }
 
 els.labHead.addEventListener('click', event => {
@@ -367,6 +388,15 @@ els.labHead.addEventListener('click', event => {
   labSortDir = (labSortKey === key && labSortDir === 'asc') ? 'desc' : 'asc';
   labSortKey = key;
   renderLabResults();
+});
+els.labHead.addEventListener('change', event => {
+  if (!event.target.closest('#fertLabSelectAllCb')) return;
+  const visible = labSelectableIds();
+  const anySelected = visible.some(id => selectedLabIds.has(id));
+  if (anySelected) visible.forEach(id => selectedLabIds.delete(id));
+  else visible.forEach(id => selectedLabIds.add(id));
+  renderLabResults();
+  updateLabSelectionBar();
 });
 renderLabHead();
 
@@ -391,6 +421,7 @@ function renderLabResults() {
       + (labPlans ? '' : '<div class="fert-notice fert-notice--warn">Izračunov gnojila ni bilo mogoče naložiti.</div>'));
 
   const rows = (labMode === 'unlinked' ? labResults.filter(r => labMatchState(r) !== 'linked') : labAllRows).filter(r => {
+    if (labSourceFilter && labSourceKind(r) !== labSourceFilter) return false;
     if (!query) return true;
     const g = labGerk(r);
     const hay = [r.sample_no, r.lab_sample_code, g?.gerk_code, customerName(g?.delovni_nalogi?.customers), g?.delovni_nalogi?.stevilka, r.lab_import_file?.file_name].join(' ').toLowerCase();
@@ -400,18 +431,23 @@ function renderLabResults() {
   const cols = labColumns();
   if (!rows.length) {
     const empty = !labResults.length ? 'Še ni uvoženih rezultatov — klikni ⬆ Uvoz Excel.'
-      : query ? 'Ni zadetkov.'
+      : query || labSourceFilter ? 'Ni zadetkov.'
       : labMode === 'linked' ? 'Noben nalog še nima rezultata, povezanega z vzorcem.' : 'Vsi rezultati so povezani z vzorci.';
-    els.labRows.innerHTML = `<tr><td colspan="${cols.length}" class="fert-empty">${empty}</td></tr>`;
+    els.labRows.innerHTML = `<tr><td colspan="${cols.length + 1}" class="fert-empty">${empty}</td></tr>`;
+    updateLabSelectAllState([]);
     return;
   }
   els.labRows.innerHTML = sortLabRows(rows)
-    .map(r => `<tr data-row-id="${esc(r.id)}">${cols.map(c => c.render(r)).join('')}</tr>`)
+    .map(r => `<tr data-row-id="${esc(r.id)}">`
+      + (r.isMissing ? '<td></td>' : `<td><input type="checkbox" class="fert-lab-select-cb" data-id="${esc(r.id)}" aria-label="Izberi rezultat" ${selectedLabIds.has(r.id) ? 'checked' : ''}></td>`)
+      + cols.map(c => c.render(r)).join('') + '</tr>')
     .join('');
+  updateLabSelectAllState(labSelectableIds());
 }
 
 els.labSearch.addEventListener('input', renderLabResults);
 els.labMode.addEventListener('change', () => { labMode = els.labMode.value; renderLabResults(); });
+els.labSourceFilter.addEventListener('change', () => { labSourceFilter = els.labSourceFilter.value; renderLabResults(); });
 
 // Manual link: list every sample carrying this number and let the admin pick.
 els.labRows.addEventListener('click', async event => {
@@ -435,6 +471,91 @@ els.labRows.addEventListener('click', async event => {
   const editBtn = event.target.closest('[data-lab-edit]');
   if (editBtn) return openLabEditModal(editBtn.dataset.labEdit);
 });
+els.labRows.addEventListener('change', event => {
+  const cb = event.target.closest('.fert-lab-select-cb');
+  if (!cb) return;
+  if (cb.checked) selectedLabIds.add(cb.dataset.id);
+  else selectedLabIds.delete(cb.dataset.id);
+  updateLabSelectionBar();
+  updateLabSelectAllState(labSelectableIds());
+});
+
+// ── Analize tal — izbira + izvoz (Matej, 2026-12-16): select one or more
+// lab_soil_result rows and export them in the lab's own report shape
+// (MINTASZAM…), same format as Načrti → Lab results — just sourced
+// directly from the already-loaded rows instead of via fert_plan_segment.
+function labSelectableIds() {
+  return [...els.labRows.querySelectorAll('.fert-lab-select-cb')].map(cb => cb.dataset.id);
+}
+function updateLabSelectAllState(visibleIds) {
+  const cb = document.getElementById('fertLabSelectAllCb');
+  if (!cb) return;
+  const checkedCount = visibleIds.filter(id => selectedLabIds.has(id)).length;
+  cb.checked = visibleIds.length > 0 && checkedCount === visibleIds.length;
+  cb.indeterminate = checkedCount > 0 && checkedCount < visibleIds.length;
+}
+function findLabRow(id) {
+  return labAllRows.find(r => r.id === id) ?? labResults.find(r => r.id === id);
+}
+function buildLabSelectionBar() {
+  els.labSelectionBar.setAttribute('role', 'toolbar');
+  els.labSelectionBar.setAttribute('aria-label', 'Skupinska dejanja za izbrane rezultate');
+  els.labSelectionBar.innerHTML = `
+    <span class="wlg-sel-summary"></span>
+    <button type="button" class="wlg-sel-close" data-action="fert-lab-sel-close" aria-label="Prekliči izbiro" title="Prekliči izbiro">${SEL_ICON_CLOSE}</button>
+    <span class="wlg-sel-sep" aria-hidden="true"></span>
+    <div class="wlg-sel-actions">
+      <button type="button" class="wlg-sel-action" data-action-id="fert-lab-sel-export" aria-label="Izvozi izbrane rezultate v obliki laboratorijskega poročila" title="Izvozi izbrane rezultate v obliki laboratorijskega poročila">
+        ${SEL_ICON_DOWNLOAD}<span class="wlg-sel-action-label">Izvozi</span>
+      </button>
+    </div>`;
+  els.labSelectionBar.querySelector('[data-action="fert-lab-sel-close"]').addEventListener('click', clearLabSelection);
+  els.labSelectionBar.querySelector('[data-action-id="fert-lab-sel-export"]').addEventListener('click', exportSelectedLabResults);
+}
+buildLabSelectionBar();
+function updateLabSelectionBar() {
+  const n = selectedLabIds.size;
+  els.labSelectionBar.classList.toggle('wlg-selection-bar--visible', n > 0);
+  if (n === 0) return;
+  const summaryEl = els.labSelectionBar.querySelector('.wlg-sel-summary');
+  if (summaryEl) summaryEl.textContent = `${n} ${n === 1 ? 'izbran' : 'izbranih'}`;
+}
+function clearLabSelection() {
+  selectedLabIds = new Set();
+  els.labRows.querySelectorAll('.fert-lab-select-cb').forEach(cb => { cb.checked = false; });
+  updateLabSelectionBar();
+  updateLabSelectAllState(labSelectableIds());
+}
+async function exportSelectedLabResults() {
+  if (!selectedLabIds.size) return;
+  const exportBtn = els.labSelectionBar.querySelector('[data-action-id="fert-lab-sel-export"]');
+  if (exportBtn) exportBtn.disabled = true;
+  try {
+    const sheet = [LAB_RESULTS_EXPORT_HEADERS];
+    for (const id of selectedLabIds) {
+      const r = findLabRow(id);
+      if (!r) continue;
+      sheet.push([
+        r.lab_sample_code ?? '', r.sample_no ?? '', r.ph_kcl != null ? Number(r.ph_kcl) : '', '',
+        r.ka != null ? Number(r.ka) : '', r.caco3_pct != null ? Number(r.caco3_pct) : '',
+        r.humus_pct != null ? Number(r.humus_pct) : '', r.no3_no2_n != null ? Number(r.no3_no2_n) : '',
+        r.p2o5 != null ? Number(r.p2o5) : '', r.k2o != null ? Number(r.k2o) : '',
+        r.mg != null ? Number(r.mg) : '', r.na != null ? Number(r.na) : '',
+        r.zn != null ? Number(r.zn) : '', r.cu != null ? Number(r.cu) : '', r.mn != null ? Number(r.mn) : '',
+        r.salts_pct != null ? Number(r.salts_pct) : '', r.so4_s != null ? Number(r.so4_s) : '', r.fe != null ? Number(r.fe) : '',
+      ]);
+    }
+    const XLSX = await loadSheetJs();
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(sheet);
+    XLSX.utils.book_append_sheet(wb, ws, 'Lab results');
+    XLSX.writeFile(wb, `lab_results_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  } catch (err) {
+    alert('Napaka pri izvozu: ' + (err.message || err));
+  } finally {
+    if (exportBtn) exportBtn.disabled = false;
+  }
+}
 
 // ── Analize tal — ročno urejanje enega rezultata (Matej, 2026-11-20):
 // dela tako na manjkajočem segmentu (vstavi nov lab_soil_result) kot na že
