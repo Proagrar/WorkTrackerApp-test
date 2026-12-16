@@ -353,16 +353,31 @@
                 <option value="unlinked">Nepovezani</option>
               </select>
             </label>
-            <label class="fert-field fert-field--narrow">
-              <span class="field-label">Vir</span>
-              <select id="fertLabSourceFilter" class="field-input fert-input">
-                <option value="">Vsi</option>
-                <option value="missing">⚠ Manjka</option>
-                <option value="calculated">⚙ Izračunano</option>
-                <option value="imported">Uvoženo</option>
-                <option value="manual">✓ Ročno</option>
-              </select>
-            </label>
+            <!-- Multi-select, same pattern as woStatusFilterBtn/Menu (Delovni nalogi) —
+                 renamed from "Vir" to "Status" + multiselect (Matej, 2026-12-16). -->
+            <div class="wo-status-filter-wrap">
+              <button type="button" id="fertLabStatusFilterBtn" class="btn btn-secondary btn-sm wo-status-filter-btn">Vsi statusi</button>
+              <div id="fertLabStatusFilterMenu" class="wo-status-filter-menu" hidden>
+                <div class="wo-gerk-checklist">
+                  <label class="wo-gerk-check-item">
+                    <input type="checkbox" class="fert-lab-status-filter-cb" value="missing">
+                    <span class="wo-gerk-check-code">⚠ Manjka</span>
+                  </label>
+                  <label class="wo-gerk-check-item">
+                    <input type="checkbox" class="fert-lab-status-filter-cb" value="calculated">
+                    <span class="wo-gerk-check-code">⚙ Izračunano</span>
+                  </label>
+                  <label class="wo-gerk-check-item">
+                    <input type="checkbox" class="fert-lab-status-filter-cb" value="imported">
+                    <span class="wo-gerk-check-code">Uvoženo</span>
+                  </label>
+                  <label class="wo-gerk-check-item">
+                    <input type="checkbox" class="fert-lab-status-filter-cb" value="manual">
+                    <span class="wo-gerk-check-code">✓ Ročno</span>
+                  </label>
+                </div>
+              </div>
+            </div>
           </div>
           <div id="fertLabNotice"></div>
           <div class="reports-table-wrap">

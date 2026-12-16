@@ -44,7 +44,8 @@ const els = {
   importPreview: document.getElementById('fertImportPreview'),
   labSearch: document.getElementById('fertLabSearch'),
   labMode: document.getElementById('fertLabMode'),
-  labSourceFilter: document.getElementById('fertLabSourceFilter'),
+  labStatusFilterBtn: document.getElementById('fertLabStatusFilterBtn'),
+  labStatusFilterMenu: document.getElementById('fertLabStatusFilterMenu'),
   labNotice: document.getElementById('fertLabNotice'),
   labHead: document.getElementById('fertLabHead'),
   labRows: document.getElementById('fertLabRows'),
@@ -76,7 +77,7 @@ let labResults = [];
 let labAllRows = []; // "linked" mode's real row set — see loadQualifyingSegments()
 let labLoaded = false;
 let labMode = 'linked';   // Analize tal: 'linked' (default) | 'unlinked'
-let labSourceFilter = ''; // Analize tal — Vir filter: '' (vsi) | 'missing' | 'calculated' | 'imported' | 'manual'
+let labStatusFilterValues = new Set(); // Analize tal — Status filter, multiselect; empty = vsi (Matej, 2026-12-16: "Vir" -> "Status" + multiselect)
 let selectedLabIds = new Set(); // Analize tal — rows picked for the Izvoz action (Matej, 2026-12-16)
 let labPlans = new Map(); // delovni_nalog_gerk_id → newest live plan; null = failed to load
 let settingsLoaded = false;
@@ -421,7 +422,7 @@ function renderLabResults() {
       + (labPlans ? '' : '<div class="fert-notice fert-notice--warn">Izračunov gnojila ni bilo mogoče naložiti.</div>'));
 
   const rows = (labMode === 'unlinked' ? labResults.filter(r => labMatchState(r) !== 'linked') : labAllRows).filter(r => {
-    if (labSourceFilter && labSourceKind(r) !== labSourceFilter) return false;
+    if (labStatusFilterValues.size && !labStatusFilterValues.has(labSourceKind(r))) return false;
     if (!query) return true;
     const g = labGerk(r);
     const hay = [r.sample_no, r.lab_sample_code, g?.gerk_code, customerName(g?.delovni_nalogi?.customers), g?.delovni_nalogi?.stevilka, r.lab_import_file?.file_name].join(' ').toLowerCase();
@@ -431,7 +432,7 @@ function renderLabResults() {
   const cols = labColumns();
   if (!rows.length) {
     const empty = !labResults.length ? 'Še ni uvoženih rezultatov — klikni ⬆ Uvoz Excel.'
-      : query || labSourceFilter ? 'Ni zadetkov.'
+      : query || labStatusFilterValues.size ? 'Ni zadetkov.'
       : labMode === 'linked' ? 'Noben nalog še nima rezultata, povezanega z vzorcem.' : 'Vsi rezultati so povezani z vzorci.';
     els.labRows.innerHTML = `<tr><td colspan="${cols.length + 1}" class="fert-empty">${empty}</td></tr>`;
     updateLabSelectAllState([]);
@@ -447,7 +448,29 @@ function renderLabResults() {
 
 els.labSearch.addEventListener('input', renderLabResults);
 els.labMode.addEventListener('change', () => { labMode = els.labMode.value; renderLabResults(); });
-els.labSourceFilter.addEventListener('change', () => { labSourceFilter = els.labSourceFilter.value; renderLabResults(); });
+
+// Status filter — same multi-select dropdown pattern as woStatusFilterBtn/Menu
+// (Delovni nalogi): empty = vsi, click toggles the menu, a click inside it
+// doesn't bubble to the document-wide close listener.
+const LAB_STATUS_FILTER_LABELS = { missing: '⚠ Manjka', calculated: '⚙ Izračunano', imported: 'Uvoženo', manual: '✓ Ročno' };
+function updateLabStatusFilterButtonLabel() {
+  const n = labStatusFilterValues.size;
+  els.labStatusFilterBtn.textContent = n === 0 ? 'Vsi statusi' : n === 1 ? LAB_STATUS_FILTER_LABELS[[...labStatusFilterValues][0]] : `${n} statusi`;
+}
+els.labStatusFilterBtn.addEventListener('click', e => {
+  e.stopPropagation();
+  els.labStatusFilterMenu.hidden = !els.labStatusFilterMenu.hidden;
+});
+els.labStatusFilterMenu.addEventListener('click', e => e.stopPropagation());
+document.addEventListener('click', () => { els.labStatusFilterMenu.hidden = true; });
+els.labStatusFilterMenu.querySelectorAll('.fert-lab-status-filter-cb').forEach(cb => {
+  cb.addEventListener('change', () => {
+    if (cb.checked) labStatusFilterValues.add(cb.value);
+    else labStatusFilterValues.delete(cb.value);
+    updateLabStatusFilterButtonLabel();
+    renderLabResults();
+  });
+});
 
 // Manual link: list every sample carrying this number and let the admin pick.
 els.labRows.addEventListener('click', async event => {
