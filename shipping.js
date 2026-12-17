@@ -231,6 +231,7 @@ async function loadAll() {
   mmInvoiceById = Object.fromEntries((mmInvoiceRows ?? []).map((inv) => [inv.minimax_id, inv]));
   buildInvoiceMatchIndex(mmInvoiceRows ?? [], mmInvoiceLineRows ?? [], mmCustomerRows ?? []);
   for (const id of selectedOrderIds) if (!orders.some(o => o.id === id)) selectedOrderIds.delete(id);
+  for (const id of rejectedOrderIds) if (!orders.some(o => o.id === id)) rejectedOrderIds.delete(id);
   const allSegIds = new Set(allSegmentRows().map(r => r.sample.id));
   for (const id of selectedSegIds) if (!allSegIds.has(id)) selectedSegIds.delete(id);
   renderOrders();
@@ -594,6 +595,12 @@ updateSegStatusFilterBtnLabel();
 // needs an explicit "Poveži" click.
 let mmInvoicesExt = new Map(); // minimax_id -> {id, label, customer_id, customer_name, status, date, gross, rows:[{q,item}]}
 let mmCustomersExt = []; // {id, name, words:Set, vat, tax} — mm_customers mirror
+// Orders whose suggested match was explicitly rejected (Matej, 2026-12-18:
+// "predlogi niso ok ... morajo pasti v brez predloga") — session-only (not
+// persisted), so the suggestion stops reappearing and the order falls into
+// "Brez predloga" for manual linking instead. Cleared only by a full page
+// reload, not by "Osveži predloge"/loadAll().
+let rejectedOrderIds = new Set();
 const INVOICE_MATCH_STOP = new Set(['nosilec', 'nosilka', 'dopolnilne', 'dejavnosti', 'dejavnost', 'na', 'kmetiji',
   'kmetija', 'd', 'o', 'oo', 'doo', 'dd', 's', 'p', 'sp', 'vl', 'obrt', 'za', 'in', 'ltd']);
 function foldText(s) { return String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
@@ -669,6 +676,7 @@ function computeInvoiceMatches() {
   const open = orders.filter(o => o.status === 'Izvedeno' && !o.zakljucen_brez_racuna_at && rezimLocked(o) !== 'odstotek' && hasRemainingToInvoice(o));
   const pairs = [];
   for (const o of open) {
+    if (rejectedOrderIds.has(o.id)) continue; // user rejected this order's suggestion — straight to "brez predloga"
     const cust = matchMinimaxCustomer(o);
     const workDate = firstFieldStart(o);
     const ha = orderTotalHa(o);
@@ -727,7 +735,10 @@ function invoiceMatchRowHtml(p) {
     <td>${p.inv.date ? esc(fmtPlainDate(p.inv.date)) : '—'}</td>
     <td class="sled-customer-cell" title="${esc(rowsTxt)}">${esc(rowsTxt)}</td>
     <td class="fert-num">${znesek} €</td>
-    <td><button type="button" class="btn btn-primary btn-sm" data-action="sled-invoice-link" data-order="${esc(p.o.id)}" data-invoice="${esc(p.inv.id)}">Poveži</button></td>
+    <td class="sled-invoice-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-action="sled-invoice-link" data-order="${esc(p.o.id)}" data-invoice="${esc(p.inv.id)}">Poveži</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="sled-invoice-reject" data-order="${esc(p.o.id)}" title="Zavrni predlog — nalog pade v 'Brez predloga' za ročno povezavo">Zavrni</button>
+    </td>
   </tr>`;
 }
 function invoiceSectionHtml(title, cls, list) {
@@ -831,6 +842,12 @@ els.invoicesBody.addEventListener('click', e => {
     const inv = [...mmInvoicesExt.values()].find(i => i.label === label);
     if (!inv) { alert(`Računa "${label}" ni v Minimax zrcalu (oblika LLLL-ŠT, npr. 2026-382) — preveri, ali je sinhronizacija že pobrala ta račun.`); return; }
     linkOrderToInvoice(order, inv, manualBtn);
+    return;
+  }
+  const rejectBtn = e.target.closest('[data-action="sled-invoice-reject"]');
+  if (rejectBtn) {
+    rejectedOrderIds.add(rejectBtn.dataset.order);
+    renderInvoiceMatches();
   }
 });
 
