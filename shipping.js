@@ -51,7 +51,6 @@ const els = {
   segShipDateFrom: document.getElementById('sledSegShipDateFrom'),
   segShipDateTo: document.getElementById('sledSegShipDateTo'),
   segHideBoxedCb: document.getElementById('sledSegHideBoxedCb'),
-  segExportBtn: document.getElementById('sledSegExportBtn'),
   segSelectAllCb: document.getElementById('sledSegSelectAllCb'),
   segSelectionBar: document.getElementById('sledSegSelectionBar'),
   viewBoxes: document.getElementById('sledViewBoxes'),
@@ -825,12 +824,11 @@ els.segSearchStranka.addEventListener('input', renderSegmentRows);
 els.segShipDateFrom.addEventListener('change', renderSegmentRows);
 els.segShipDateTo.addEventListener('change', renderSegmentRows);
 els.segHideBoxedCb.addEventListener('change', renderSegmentRows);
-els.segExportBtn.addEventListener('click', exportVisibleSegments);
-// Izvoz prikazane (filtrirane + razvrščene) tabele Segmentov — isti stolpci
-// in isto zaporedje kot na zaslonu, ne glede na izbiro vrstic (Matej,
-// 2026-12-17: "izvoz vidne tabele, karkoli je filtrirano").
-function exportVisibleSegments() {
-  const rows = sortSegmentRows(filteredSegmentRows());
+// Izvoz izbranih segmentov (iz selection/action bara) — isti stolpci in
+// isto zaporedje kot na zaslonu, trenutno veljavno razvrščanje (Matej,
+// 2026-12-17).
+function exportSelectedSegments() {
+  const rows = sortSegmentRows(filteredSegmentRows()).filter(r => selectedSegIds.has(r.sample.id));
   if (!rows.length) return;
   const lines = [SEG_COLUMNS.map(c => c.label).map(csvField).join(';')];
   for (const r of rows) {
@@ -1015,8 +1013,12 @@ function buildSledSegSelectionBar() {
     <div class="wlg-sel-actions">
       <select id="segBulkVzorcenje" class="field-input sled-bulk-select" aria-label="Nastavi vzorčenje za izbrane segmente">${bulkVzorcenjeSelectHtml()}</select>
       <select id="segBulkBox" class="field-input sled-bulk-select" aria-label="Dodeli pošiljko izbranim segmentom">${bulkBoxSelectHtml()}</select>
+      <button type="button" class="wlg-sel-action" data-action-id="sled-seg-sel-export" aria-label="Izvozi izbrane segmente" title="Izvozi izbrane segmente (CSV, stolpci kot na zaslonu)">
+        ${SEL_ICON_DOWNLOAD}<span class="wlg-sel-action-label">Izvozi</span>
+      </button>
     </div>`;
   els.segSelectionBar.querySelector('[data-action="sled-seg-sel-close"]').addEventListener('click', clearSegSelection);
+  els.segSelectionBar.querySelector('[data-action-id="sled-seg-sel-export"]').addEventListener('click', exportSelectedSegments);
   els.segSelectionBar.querySelector('#segBulkVzorcenje').addEventListener('change', async e => {
     const v = e.target.value;
     if (v === '__placeholder__') return;
