@@ -51,6 +51,7 @@ const els = {
   segShipDateFrom: document.getElementById('sledSegShipDateFrom'),
   segShipDateTo: document.getElementById('sledSegShipDateTo'),
   segHideBoxedCb: document.getElementById('sledSegHideBoxedCb'),
+  segExportBtn: document.getElementById('sledSegExportBtn'),
   segSelectAllCb: document.getElementById('sledSegSelectAllCb'),
   segSelectionBar: document.getElementById('sledSegSelectionBar'),
   viewBoxes: document.getElementById('sledViewBoxes'),
@@ -824,6 +825,26 @@ els.segSearchStranka.addEventListener('input', renderSegmentRows);
 els.segShipDateFrom.addEventListener('change', renderSegmentRows);
 els.segShipDateTo.addEventListener('change', renderSegmentRows);
 els.segHideBoxedCb.addEventListener('change', renderSegmentRows);
+els.segExportBtn.addEventListener('click', exportVisibleSegments);
+// Izvoz prikazane (filtrirane + razvrščene) tabele Segmentov — isti stolpci
+// in isto zaporedje kot na zaslonu, ne glede na izbiro vrstic (Matej,
+// 2026-12-17: "izvoz vidne tabele, karkoli je filtrirano").
+function exportVisibleSegments() {
+  const rows = sortSegmentRows(filteredSegmentRows());
+  if (!rows.length) return;
+  const lines = [SEG_COLUMNS.map(c => c.label).map(csvField).join(';')];
+  for (const r of rows) {
+    const line = SEG_COLUMNS.map(c => {
+      const v = c.value(r);
+      if (c.key === 'ha') return csvHa(v);
+      if (c.key === 'vzorceno' || c.key === 'pdatum') return v ? fmtDate(v) : '';
+      return v ?? '';
+    });
+    lines.push(line.map(csvField).join(';'));
+  }
+  const csv = '﻿' + lines.join('\r\n');
+  downloadTextFile(`sledenje_segmenti_${new Date().toISOString().slice(0, 10)}.csv`, csv, 'text/csv;charset=utf-8');
+}
 // Row click opens the segment's own order (same modal as the Naročila
 // view) — the checkbox and the Vzorčenje/Pošiljka <select>s must not also
 // trigger it.
