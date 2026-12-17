@@ -3712,6 +3712,8 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .sled-invoices-h--ok { color: #15803D; }
 .sled-invoices-h--warn { color: var(--warning); }
 .sled-invoices-h--neutral { color: var(--text-secondary); }
+.sled-invoice-manual { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.sled-invoice-manual-input { width: 110px; }
 .fert-sort-btn { display: block; width: 100%; padding: 10px 14px; border: 0; background: transparent; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; text-align: inherit; white-space: nowrap; cursor: pointer; }
 .fert-sort-btn:hover, .fert-sort-btn:focus-visible, .fert-sort-btn--active { color: var(--blue-800); }
 

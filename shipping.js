@@ -72,6 +72,7 @@ const els = {
   invoicesBody: document.getElementById('sledInvoicesBody'),
   invoicesSummary: document.getElementById('sledInvoicesSummary'),
   invoicesRefreshBtn: document.getElementById('sledInvoicesRefreshBtn'),
+  invoicesDatalist: document.getElementById('sledInvoicesDatalist'),
 };
 
 // Same controlled list as app.js's SAMPLE_ACTIONS (sampling_note) — small
@@ -691,9 +692,16 @@ function computeInvoiceMatches() {
     if (usedOrders.has(p.o.id) || usedInvoices.has(p.inv.id)) continue;
     const haRivals = pairs.filter(q => q.o.id === p.o.id && q !== p && q.haMatch && q.diff <= 0.02).length;
     const customerRivals = pairs.filter(q => q.o.id === p.o.id && q !== p && q.sameCustomer && Math.abs(q.d) <= 14).length;
+    // A tight ha-only match (no customer corroboration at all, e.g. the
+    // ERP customer's registered name simply isn't the same string as its
+    // Minimax record — DN 146, Matej 2026-12-17: "Danijel/Daniel Erdelje"
+    // vs. Minimax's "ERDELJI poljoprivredni obrt, vl. Dragica Erdelji")
+    // still surfaces as "možno" instead of vanishing entirely — the actual
+    // invoice customer name is shown in its own column so it's easy to
+    // eyeball before clicking "Poveži".
     p.level = p.sameCustomer && p.haMatch ? 'zanesljivo'
       : (p.haMatch && p.diff <= 0.02 && Math.abs(p.d) <= 14 && !haRivals) || (p.sameCustomer && Math.abs(p.d) <= 14 && !customerRivals) ? 'verjetno'
-        : p.sameCustomer ? 'možno' : null;
+        : p.sameCustomer || p.haMatch ? 'možno' : null;
     if (!p.level) continue;
     usedOrders.add(p.o.id); usedInvoices.add(p.inv.id); links.push(p);
   }
@@ -732,6 +740,11 @@ function invoiceSectionHtml(title, cls, list) {
     </table></div>
   </section>`;
 }
+// No automatic suggestion (e.g. DN 146, Matej 2026-12-17: the ERP
+// customer's own name — "Danijel/Daniel Erdelje" — isn't the string
+// registered in Minimax at all, so even an exact ha match found nothing to
+// corroborate it against) — still lets Matej type the Minimax invoice
+// number by hand instead of needing the standalone Node script.
 function invoiceNoneSectionHtml(list) {
   if (!list.length) return '';
   const rows = list.map(o => `<tr>
@@ -739,14 +752,31 @@ function invoiceNoneSectionHtml(list) {
     <td class="sled-customer-cell" title="${esc(customerName(o.customers))}">${esc(customerName(o.customers))}</td>
     <td class="fert-num">${orderTotalHa(o).toFixed(2)}</td>
     <td>${o.datum_vzorcenja ? esc(fmtDate(o.datum_vzorcenja)) : '—'}</td>
+    <td class="sled-invoice-manual">
+      <input type="text" list="sledInvoicesDatalist" class="field-input sled-invoice-manual-input" data-order="${esc(o.id)}" placeholder="npr. 2026-382" aria-label="Številka računa (LLLL-ŠT)">
+      <button type="button" class="btn btn-secondary btn-sm" data-action="sled-invoice-link-manual" data-order="${esc(o.id)}">Poveži</button>
+    </td>
   </tr>`).join('');
   return `<section class="sled-invoices-section">
     <h4 class="sled-invoices-h">Brez predloga (${list.length})</h4>
     <div class="reports-table-wrap"><table class="evidenca-table fert-table sled-table">
-      <thead><tr><th>DN</th><th>Stranka (ERP)</th><th class="fert-num">Ha</th><th>Vzorčeno</th></tr></thead>
+      <thead><tr><th>DN</th><th>Stranka (ERP)</th><th class="fert-num">Ha</th><th>Vzorčeno</th><th>Ročna povezava (št. računa)</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
   </section>`;
+}
+// Datalist for the manual-link inputs above — every not-yet-linked invoice
+// in the mirror, regardless of whether the heuristic already suggested it
+// elsewhere (no harm in overlap; this is just an autocomplete aid).
+function populateInvoicesDatalist() {
+  if (!els.invoicesDatalist) return;
+  const linkedInvoiceIds = new Set(orders.flatMap(o => racuniOf(o).filter(r => r.minimax_racun_id).map(r => Number(r.minimax_racun_id))));
+  const unlinked = [...mmInvoicesExt.values()]
+    .filter(inv => !linkedInvoiceIds.has(inv.id) && inv.gross >= 0)
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  els.invoicesDatalist.innerHTML = unlinked
+    .map(inv => `<option value="${esc(inv.label)}">${esc(inv.customer_name || '—')} · ${inv.date ? esc(fmtPlainDate(inv.date)) : ''} · ${inv.gross.toFixed(2)} €</option>`)
+    .join('');
 }
 function renderInvoiceMatches() {
   if (!els.invoicesBody) return;
@@ -760,16 +790,17 @@ function renderInvoiceMatches() {
     + invoiceSectionHtml('Možno', 'neutral', m.mozno)
     + invoiceNoneSectionHtml(m.brez);
   els.invoicesBody.innerHTML = html || `<p class="fert-empty">Ni odprtih nalogov brez računa.</p>`;
+  populateInvoicesDatalist();
 }
-els.invoicesRefreshBtn.addEventListener('click', loadAll);
-els.invoicesBody.addEventListener('click', async e => {
-  const btn = e.target.closest('[data-action="sled-invoice-link"]');
-  if (!btn) return;
-  const order = orders.find(o => o.id === btn.dataset.order);
-  const inv = mmInvoicesExt.get(Number(btn.dataset.invoice));
-  if (!order || !inv) return;
+// Shared write for both the suggested-match "Poveži" buttons and the manual
+// "vpiši številko računa" fallback below — same insert the Node script's
+// own --apply/--link does (rezim 'gerki', no GERK rows yet: Matej adds
+// those by hand in the order modal afterwards, same as the script).
+async function linkOrderToInvoice(order, inv, btn) {
+  const alreadyLinkedTo = orders.find(o => racuniOf(o).some(r => Number(r.minimax_racun_id) === inv.id));
+  if (alreadyLinkedTo) { alert(`Račun ${inv.label} je že povezan z nalogom ${alreadyLinkedTo.stevilka}.`); return; }
   if (!confirm(`Poveži nalog ${order.stevilka} (${customerName(order.customers)}) z računom ${inv.label} (${inv.customer_name || '—'})?`)) return;
-  btn.disabled = true;
+  if (btn) btn.disabled = true;
   const stevilka = racuniOf(order).reduce((max, r) => Math.max(max, r.stevilka_racuna), 0) + 1;
   const { error } = await supabase.from('delovni_nalogi_racuni').insert({
     delovni_nalog_id: order.id,
@@ -779,8 +810,28 @@ els.invoicesBody.addEventListener('click', async e => {
     minimax_racun_stevilka: inv.status === 'O' ? null : inv.label,
     minimax_racun_status: inv.status === 'O' ? 'osnutek' : 'izstavljen',
   });
-  if (error) { alert(error.message || 'Napaka pri povezovanju.'); btn.disabled = false; return; }
+  if (error) { alert(error.message || 'Napaka pri povezovanju.'); if (btn) btn.disabled = false; return; }
   await loadAll();
+}
+els.invoicesRefreshBtn.addEventListener('click', loadAll);
+els.invoicesBody.addEventListener('click', e => {
+  const btn = e.target.closest('[data-action="sled-invoice-link"]');
+  if (btn) {
+    const order = orders.find(o => o.id === btn.dataset.order);
+    const inv = mmInvoicesExt.get(Number(btn.dataset.invoice));
+    if (order && inv) linkOrderToInvoice(order, inv, btn);
+    return;
+  }
+  const manualBtn = e.target.closest('[data-action="sled-invoice-link-manual"]');
+  if (manualBtn) {
+    const order = orders.find(o => o.id === manualBtn.dataset.order);
+    const input = els.invoicesBody.querySelector(`.sled-invoice-manual-input[data-order="${CSS.escape(manualBtn.dataset.order)}"]`);
+    const label = input?.value.trim();
+    if (!order || !label) return;
+    const inv = [...mmInvoicesExt.values()].find(i => i.label === label);
+    if (!inv) { alert(`Računa "${label}" ni v Minimax zrcalu (oblika LLLL-ŠT, npr. 2026-382) — preveri, ali je sinhronizacija že pobrala ta račun.`); return; }
+    linkOrderToInvoice(order, inv, manualBtn);
+  }
 });
 
 // ── Naročila view ──────────────────────────────────────────────
