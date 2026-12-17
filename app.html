@@ -518,6 +518,7 @@
             <button type="button" class="fert-subnav-btn fert-subnav-btn--active" role="tab" aria-selected="true" data-sled-view="orders">Naročila</button>
             <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-sled-view="segments">Segmenti</button>
             <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-sled-view="boxes">Pošiljke</button>
+            <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-sled-view="invoices">Računi</button>
           </div>
           <div id="sledToolbarOrders" class="sled-sticky-bar-tools">
             <label class="fert-field">
@@ -639,6 +640,22 @@
               <tbody id="sledBoxRows"></tbody>
             </table>
           </div>
+        </div>
+        <!-- Računi — samodejno ujemanje nepovezanih Minimax računov (mirror)
+             z "Izvedenimi" nalogi, ki še nimajo (celotnega) računa — za
+             primer, ko je bil račun narejen neposredno v Minimaxu, mimo
+             "Pripravi račun" (Matej, 2026-12-17). Isti ujemalni kriteriji
+             (stranka + ha + datumsko okno, tri stopnje zanesljivosti) kot
+             miniMax/scripts/Link-WorkOrdersToInvoices.js, samo v brskalniku;
+             klik "Poveži" zapiše nov delovni_nalogi_racuni vnos (rezim
+             "gerki", brez izbranih GERK-ov — Matej jih po potrebi doda
+             ročno v modalu naloga, enako kot ta obstoječi skript). -->
+        <div id="sledViewInvoices" class="fert-view" hidden>
+          <div class="sled-invoices-toolbar">
+            <button type="button" id="sledInvoicesRefreshBtn" class="btn btn-secondary btn-sm">Osveži predloge</button>
+            <span id="sledInvoicesSummary" class="sled-invoices-summary"></span>
+          </div>
+          <div id="sledInvoicesBody"></div>
         </div>
       </section>
     </div>

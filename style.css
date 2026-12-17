@@ -3703,6 +3703,15 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .sled-invoice-num { margin-left: 6px; font-size: .6875rem; color: var(--text-secondary); white-space: nowrap; }
 .sled-invoice-link { color: inherit; text-decoration: underline; text-decoration-style: dotted; }
 .sled-invoice-link:hover { text-decoration-style: solid; }
+
+/* Računi — Minimax invoice ↔ work order auto-matching screen. */
+.sled-invoices-toolbar { display: flex; align-items: center; gap: var(--space-4); }
+.sled-invoices-summary { color: var(--text-secondary); font-size: .8125rem; }
+.sled-invoices-section + .sled-invoices-section { margin-top: var(--space-6); }
+.sled-invoices-h { margin: 0 0 var(--space-2); font-size: .9375rem; font-weight: 700; }
+.sled-invoices-h--ok { color: #15803D; }
+.sled-invoices-h--warn { color: var(--warning); }
+.sled-invoices-h--neutral { color: var(--text-secondary); }
 .fert-sort-btn { display: block; width: 100%; padding: 10px 14px; border: 0; background: transparent; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; text-align: inherit; white-space: nowrap; cursor: pointer; }
 .fert-sort-btn:hover, .fert-sort-btn:focus-visible, .fert-sort-btn--active { color: var(--blue-800); }
 

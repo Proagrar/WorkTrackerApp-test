@@ -68,6 +68,10 @@ const els = {
   sendDateCancelBtn: document.getElementById('sledSendDateCancelBtn'),
   sendDateConfirmBtn: document.getElementById('sledSendDateConfirmBtn'),
   boxContentRows: document.getElementById('sledBoxContentRows'),
+  viewInvoices: document.getElementById('sledViewInvoices'),
+  invoicesBody: document.getElementById('sledInvoicesBody'),
+  invoicesSummary: document.getElementById('sledInvoicesSummary'),
+  invoicesRefreshBtn: document.getElementById('sledInvoicesRefreshBtn'),
 };
 
 // Same controlled list as app.js's SAMPLE_ACTIONS (sampling_note) — small
@@ -184,11 +188,17 @@ const LAB_COLS = 'id, lab_sample_code, analysis_date, ph_kcl, ka, caco3_pct, hum
 
 async function loadAll() {
   els.orderRows.innerHTML = `<tr><td colspan="12" class="fert-empty">Nalaganje …</td></tr>`;
-  const [{ data: orderData, error: orderError }, { data: boxData, error: boxError }, { data: mmInvoices }] = await Promise.all([
+  const [
+    { data: orderData, error: orderError },
+    { data: boxData, error: boxError },
+    { data: mmInvoiceRows },
+    { data: mmInvoiceLineRows },
+    { data: mmCustomerRows },
+  ] = await Promise.all([
     supabase.from('delovni_nalogi')
       .select(`id, stevilka, status, ustvarjen, deleted_at, datum_vzorcenja,
         zakljucen_brez_racuna_at, opomba_zakljucek, stranka_id,
-        customers(naziv, company_name, minimax_customer_id, vat_number), profiles(full_name),
+        customers(naziv, company_name, contact_name, minimax_customer_id, vat_number), profiles(full_name),
         delovni_nalogi_gerki(id, gerk_code, kolicina_ha, field_id, fields(name),
           delovni_nalogi_vzorci(id, sample_no, box_id, sampling_note, area_ha, sample_boxes(id, label, status, sent_at), lab_soil_result(${LAB_COLS}))),
         delovni_nalogi_racuni(id, stevilka_racuna, rezim, delez_odstotek, opomba, racun_zahtevan_at,
@@ -197,8 +207,18 @@ async function loadAll() {
       .is('deleted_at', null)
       .order('ustvarjen', { ascending: false }),
     supabase.from('sample_boxes').select('*').order('created_at', { ascending: false }),
-    // Admin-only RLS — a non-admin session just gets an empty result.
-    supabase.from('mm_issued_invoices').select('minimax_id, document_status, payment_status, year, invoice_number'),
+    // Admin-only RLS — a non-admin session just gets an empty result. The
+    // extra fields beyond the original 4 (document_type/customer_*/dates/
+    // invoice_value) feed the "Računi" matching screen below — one fetch
+    // serves both instead of querying this table twice.
+    supabase.from('mm_issued_invoices')
+      .select('minimax_id, document_status, payment_status, year, invoice_number, document_type, customer_id, customer_name, date_issued, date_transaction, invoice_value'),
+    // Admin-only RLS (supabase/migration_admin_read_mm_issued_invoice_rows.sql,
+    // run by hand — same "grant + policy" pattern as mm_issued_invoices
+    // itself) — invoice line items, used to match a row's quantity against
+    // a work order's hectares, same signal Link-WorkOrdersToInvoices.js uses.
+    supabase.from('mm_issued_invoice_rows').select('issued_invoice_id, quantity, item_name').eq('is_current', true),
+    supabase.from('mm_customers').select('minimax_id, name, vat_identification_number, tax_number'),
   ]);
   const error = orderError || boxError;
   if (error) {
@@ -207,13 +227,15 @@ async function loadAll() {
   }
   orders = orderData ?? [];
   boxes = boxData ?? [];
-  mmInvoiceById = Object.fromEntries((mmInvoices ?? []).map((inv) => [inv.minimax_id, inv]));
+  mmInvoiceById = Object.fromEntries((mmInvoiceRows ?? []).map((inv) => [inv.minimax_id, inv]));
+  buildInvoiceMatchIndex(mmInvoiceRows ?? [], mmInvoiceLineRows ?? [], mmCustomerRows ?? []);
   for (const id of selectedOrderIds) if (!orders.some(o => o.id === id)) selectedOrderIds.delete(id);
   const allSegIds = new Set(allSegmentRows().map(r => r.sample.id));
   for (const id of selectedSegIds) if (!allSegIds.has(id)) selectedSegIds.delete(id);
   renderOrders();
   renderSegmentRows();
   renderBoxesList();
+  renderInvoiceMatches();
   updateSledSelectionBar();
   updateSledSegSelectionBar();
 }
@@ -561,6 +583,206 @@ els.segStatusFilterMenu.querySelectorAll('.sled-seg-status-filter-cb').forEach(c
 });
 updateSegStatusFilterBtnLabel();
 
+// ── Računi: samodejno ujemanje nepovezanih Minimax računov z nalogi ──
+// Browser-side port of miniMax/scripts/Link-WorkOrdersToInvoices.js's own
+// matching heuristic (customer + hectares + date window, three confidence
+// tiers) — lets a human-made-in-Minimax invoice (bypassing "Pripravi
+// račun", e.g. DN 146, Matej 2026-12-17) get linked from the ERP itself
+// instead of only via that standalone Node script. Always recomputed from
+// the current `orders`/mirror data, never auto-applied — every link still
+// needs an explicit "Poveži" click.
+let mmInvoicesExt = new Map(); // minimax_id -> {id, label, customer_id, customer_name, status, date, gross, rows:[{q,item}]}
+let mmCustomersExt = []; // {id, name, words:Set, vat, tax} — mm_customers mirror
+const INVOICE_MATCH_STOP = new Set(['nosilec', 'nosilka', 'dopolnilne', 'dejavnosti', 'dejavnost', 'na', 'kmetiji',
+  'kmetija', 'd', 'o', 'oo', 'doo', 'dd', 's', 'p', 'sp', 'vl', 'obrt', 'za', 'in', 'ltd']);
+function foldText(s) { return String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+function nameWords(s) { return foldText(s).split(/[^a-z0-9]+/).filter(w => w && !INVOICE_MATCH_STOP.has(w)); }
+function vatDigits(s) { return String(s ?? '').replace(/\D/g, ''); }
+
+function buildInvoiceMatchIndex(invoiceRows, lineRows, customerRows) {
+  const rowsByInvoice = new Map();
+  for (const r of lineRows) {
+    if (r.quantity == null) continue;
+    const id = Number(r.issued_invoice_id);
+    if (!rowsByInvoice.has(id)) rowsByInvoice.set(id, []);
+    rowsByInvoice.get(id).push({ q: Number(r.quantity), item: String(r.item_name || '').replace(/^-\t/, '') });
+  }
+  mmInvoicesExt = new Map();
+  for (const inv of invoiceRows) {
+    if (inv.document_type !== 'Invoice') continue; // credit notes/proforma never bill a work order
+    const id = Number(inv.minimax_id);
+    mmInvoicesExt.set(id, {
+      id,
+      label: `${inv.year}-${inv.invoice_number}`,
+      customer_id: inv.customer_id != null ? Number(inv.customer_id) : null,
+      customer_name: inv.customer_name,
+      status: inv.document_status,
+      date: inv.date_transaction || inv.date_issued,
+      gross: inv.invoice_value != null ? Number(inv.invoice_value) : 0,
+      rows: rowsByInvoice.get(id) || [],
+    });
+  }
+  mmCustomersExt = customerRows.map(c => ({
+    id: Number(c.minimax_id), name: c.name, words: new Set(nameWords(c.name)),
+    vat: vatDigits(c.vat_identification_number), tax: vatDigits(c.tax_number),
+  }));
+}
+
+// -> { id, how } or { id: null, how: 'ni najden' | 'več kandidatov' } — same
+// precedence as Link-WorkOrdersToInvoices.js's own matchCustomer: the ERP's
+// own minimax_customer_id link, then VAT number, then every word of an ERP
+// name appearing in the Minimax name (only a single candidate counts).
+function matchMinimaxCustomer(order) {
+  const c = order.customers;
+  if (c?.minimax_customer_id) return { id: Number(c.minimax_customer_id), how: 'povezava v ERP' };
+  const vat = vatDigits(c?.vat_number);
+  if (vat.length >= 8) {
+    const hits = mmCustomersExt.filter(m => m.vat.endsWith(vat) || m.tax === vat);
+    if (hits.length === 1) return { id: hits[0].id, how: 'davčna št.' };
+  }
+  const candidates = new Map();
+  for (const name of [c?.company_name, c?.naziv, c?.contact_name]) {
+    const w = nameWords(name);
+    if (!w.length) continue;
+    for (const m of mmCustomersExt) {
+      if (w.every(x => m.words.has(x)) && (w.length >= 2 || m.words.size === w.length)) candidates.set(m.id, m);
+    }
+  }
+  if (candidates.size === 1) return { id: [...candidates.keys()][0], how: 'naziv' };
+  return { id: null, how: candidates.size ? 'več kandidatov' : 'ni najden' };
+}
+function orderTotalHa(order) {
+  return (order.delovni_nalogi_gerki || []).reduce((s, g) => s + (Number(g.kolicina_ha) || 0), 0);
+}
+
+// Same scoring/confidence tiers as the Node script: zanesljivo = customer +
+// hectares; verjetno = hectares within 0.02 ha and within 14 days with one
+// candidate, or customer within 14 days with one candidate; možno = customer
+// only, further apart. One invoice links to at most one order (greedy,
+// best score first).
+function computeInvoiceMatches() {
+  const linkedInvoiceIds = new Set(orders.flatMap(o => racuniOf(o).filter(r => r.minimax_racun_id).map(r => Number(r.minimax_racun_id))));
+  // 'odstotek'-locked orders can't be auto-linked this way (no percentage to
+  // infer, same limitation the Node script has) — left out instead of
+  // shown with a dead-end button.
+  const open = orders.filter(o => o.status === 'Izvedeno' && !o.zakljucen_brez_racuna_at && rezimLocked(o) !== 'odstotek' && hasRemainingToInvoice(o));
+  const pairs = [];
+  for (const o of open) {
+    const cust = matchMinimaxCustomer(o);
+    const workDate = firstFieldStart(o);
+    const ha = orderTotalHa(o);
+    if (!workDate) continue;
+    for (const inv of mmInvoicesExt.values()) {
+      if (linkedInvoiceIds.has(inv.id) || inv.gross < 0) continue; // credit notes never bill a work order
+      const d = (Date.parse(inv.date) - Date.parse(workDate)) / 864e5;
+      if (Number.isNaN(d) || d < -10 || d > 90) continue;
+      const sameCustomer = cust.id != null && cust.id === inv.customer_id;
+      const diff = ha && inv.rows.length ? Math.min(...inv.rows.map(r => Math.abs(r.q - ha))) : Infinity;
+      const haMatch = ha > 0 && Number.isFinite(diff) && diff <= Math.max(0.05, ha * 0.005);
+      if (!haMatch && !sameCustomer) continue;
+      const row = haMatch ? inv.rows.find(r => Math.abs(r.q - ha) === diff) : null;
+      const score = (sameCustomer ? 3 : 0) + (haMatch ? (diff <= 0.02 ? 3 : 2) : 0) + (Math.abs(d) <= 14 ? 1 : 0) - Math.abs(d) / 1000;
+      pairs.push({ o, inv, d, diff, haMatch, sameCustomer, row, score });
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score);
+  const usedOrders = new Set(), usedInvoices = new Set(), links = [];
+  for (const p of pairs) {
+    if (usedOrders.has(p.o.id) || usedInvoices.has(p.inv.id)) continue;
+    const haRivals = pairs.filter(q => q.o.id === p.o.id && q !== p && q.haMatch && q.diff <= 0.02).length;
+    const customerRivals = pairs.filter(q => q.o.id === p.o.id && q !== p && q.sameCustomer && Math.abs(q.d) <= 14).length;
+    p.level = p.sameCustomer && p.haMatch ? 'zanesljivo'
+      : (p.haMatch && p.diff <= 0.02 && Math.abs(p.d) <= 14 && !haRivals) || (p.sameCustomer && Math.abs(p.d) <= 14 && !customerRivals) ? 'verjetno'
+        : p.sameCustomer ? 'možno' : null;
+    if (!p.level) continue;
+    usedOrders.add(p.o.id); usedInvoices.add(p.inv.id); links.push(p);
+  }
+  return {
+    zanesljivo: links.filter(l => l.level === 'zanesljivo'),
+    verjetno: links.filter(l => l.level === 'verjetno'),
+    mozno: links.filter(l => l.level === 'možno'),
+    brez: open.filter(o => !usedOrders.has(o.id)),
+  };
+}
+
+function invoiceMatchRowHtml(p) {
+  const ha = orderTotalHa(p.o);
+  const rowsTxt = p.inv.rows.map(r => `${r.item} × ${r.q}`).join('; ') || '—';
+  const znesek = p.inv.gross.toLocaleString('sl-SI', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `<tr>
+    <td class="fert-strong">${esc(p.o.stevilka)}</td>
+    <td class="sled-customer-cell" title="${esc(customerName(p.o.customers))}">${esc(customerName(p.o.customers))}</td>
+    <td class="fert-num">${ha ? ha.toFixed(2) : '—'}</td>
+    <td>${p.o.datum_vzorcenja ? esc(fmtDate(p.o.datum_vzorcenja)) : '—'}</td>
+    <td>${esc(p.inv.label)}</td>
+    <td class="sled-customer-cell" title="${esc(p.inv.customer_name || '—')}">${esc(p.inv.customer_name || '—')}</td>
+    <td>${p.inv.date ? esc(fmtPlainDate(p.inv.date)) : '—'}</td>
+    <td class="sled-customer-cell" title="${esc(rowsTxt)}">${esc(rowsTxt)}</td>
+    <td class="fert-num">${znesek} €</td>
+    <td><button type="button" class="btn btn-primary btn-sm" data-action="sled-invoice-link" data-order="${esc(p.o.id)}" data-invoice="${esc(p.inv.id)}">Poveži</button></td>
+  </tr>`;
+}
+function invoiceSectionHtml(title, cls, list) {
+  if (!list.length) return '';
+  return `<section class="sled-invoices-section">
+    <h4 class="sled-invoices-h sled-invoices-h--${cls}">${esc(title)} (${list.length})</h4>
+    <div class="reports-table-wrap"><table class="evidenca-table fert-table sled-table">
+      <thead><tr><th>DN</th><th>Stranka (ERP)</th><th class="fert-num">Ha</th><th>Vzorčeno</th><th>Račun</th><th>Kupec (Minimax)</th><th>Opravljeno</th><th>Vrstice</th><th class="fert-num">Znesek</th><th></th></tr></thead>
+      <tbody>${list.map(invoiceMatchRowHtml).join('')}</tbody>
+    </table></div>
+  </section>`;
+}
+function invoiceNoneSectionHtml(list) {
+  if (!list.length) return '';
+  const rows = list.map(o => `<tr>
+    <td class="fert-strong">${esc(o.stevilka)}</td>
+    <td class="sled-customer-cell" title="${esc(customerName(o.customers))}">${esc(customerName(o.customers))}</td>
+    <td class="fert-num">${orderTotalHa(o).toFixed(2)}</td>
+    <td>${o.datum_vzorcenja ? esc(fmtDate(o.datum_vzorcenja)) : '—'}</td>
+  </tr>`).join('');
+  return `<section class="sled-invoices-section">
+    <h4 class="sled-invoices-h">Brez predloga (${list.length})</h4>
+    <div class="reports-table-wrap"><table class="evidenca-table fert-table sled-table">
+      <thead><tr><th>DN</th><th>Stranka (ERP)</th><th class="fert-num">Ha</th><th>Vzorčeno</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>
+  </section>`;
+}
+function renderInvoiceMatches() {
+  if (!els.invoicesBody) return;
+  const m = computeInvoiceMatches();
+  const total = m.zanesljivo.length + m.verjetno.length + m.mozno.length;
+  els.invoicesSummary.textContent = (total || m.brez.length)
+    ? `${total} predlogov (${m.zanesljivo.length} zanesljivih, ${m.verjetno.length} verjetnih, ${m.mozno.length} možnih) · ${m.brez.length} brez predloga`
+    : '';
+  const html = invoiceSectionHtml('Zanesljivo', 'ok', m.zanesljivo)
+    + invoiceSectionHtml('Verjetno', 'warn', m.verjetno)
+    + invoiceSectionHtml('Možno', 'neutral', m.mozno)
+    + invoiceNoneSectionHtml(m.brez);
+  els.invoicesBody.innerHTML = html || `<p class="fert-empty">Ni odprtih nalogov brez računa.</p>`;
+}
+els.invoicesRefreshBtn.addEventListener('click', loadAll);
+els.invoicesBody.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-action="sled-invoice-link"]');
+  if (!btn) return;
+  const order = orders.find(o => o.id === btn.dataset.order);
+  const inv = mmInvoicesExt.get(Number(btn.dataset.invoice));
+  if (!order || !inv) return;
+  if (!confirm(`Poveži nalog ${order.stevilka} (${customerName(order.customers)}) z računom ${inv.label} (${inv.customer_name || '—'})?`)) return;
+  btn.disabled = true;
+  const stevilka = racuniOf(order).reduce((max, r) => Math.max(max, r.stevilka_racuna), 0) + 1;
+  const { error } = await supabase.from('delovni_nalogi_racuni').insert({
+    delovni_nalog_id: order.id,
+    stevilka_racuna: stevilka,
+    rezim: 'gerki',
+    minimax_racun_id: inv.id,
+    minimax_racun_stevilka: inv.status === 'O' ? null : inv.label,
+    minimax_racun_status: inv.status === 'O' ? 'osnutek' : 'izstavljen',
+  });
+  if (error) { alert(error.message || 'Napaka pri povezovanju.'); btn.disabled = false; return; }
+  await loadAll();
+});
+
 // ── Naročila view ──────────────────────────────────────────────
 function filteredOrders() {
   const q = els.orderSearch.value.trim().toLowerCase();
@@ -664,6 +886,7 @@ els.subnavBtns.forEach(btn => btn.addEventListener('click', () => {
   els.viewOrders.hidden = view !== 'orders';
   els.viewSegments.hidden = view !== 'segments';
   els.viewBoxes.hidden = view !== 'boxes';
+  els.viewInvoices.hidden = view !== 'invoices';
   els.toolbarOrders.hidden = view !== 'orders';
   els.toolbarSegments.hidden = view !== 'segments';
   els.toolbarBoxes.hidden = view !== 'boxes';
