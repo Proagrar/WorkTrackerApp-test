@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.224';
+const APP_VERSION = 'v4.225';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -6157,6 +6157,10 @@ addCustomerForm.addEventListener('submit', async (e) => {
       // window.refreshKarticaCustomer) — select the new customer there
       // right away, same as this modal's other contexts do.
       window.selectKarticaCustomer?.(newCustomer.id);
+    } else if (addCustomerContext === 'narocilo') {
+      // Sledenje naročilom's own "Naročila" modal (shipping.js) — same
+      // window-bridge pattern as 'kartica' above.
+      window.sledenjeNarocilaCustomerCreated?.(newCustomer.id);
     }
   } catch (err) {
     addCustomerErrorEl.textContent = err.message || 'Napaka pri dodajanju stranke.';

@@ -794,30 +794,26 @@
           </button>
         </div>
         <form id="sledNarocilaForm" class="work-form">
-          <div class="field">
-            <label class="field-label" for="sledNarStrankaInput">Stranka</label>
-            <div class="gerk-wrap">
-              <input type="text" class="field-input" id="sledNarStrankaInput" placeholder="Išči stranko …" autocomplete="off">
-              <input type="hidden" id="sledNarStrankaId">
-              <ul class="gerk-suggestions" id="sledNarStrankaSuggestions" hidden></ul>
+          <div class="fert-form-grid">
+            <div class="field">
+              <label class="field-label" for="sledNarStrankaInput">Stranka</label>
+              <div class="gerk-wrap">
+                <input type="text" class="field-input" id="sledNarStrankaInput" placeholder="Išči stranko …" autocomplete="off">
+                <input type="hidden" id="sledNarStrankaId">
+                <ul class="gerk-suggestions" id="sledNarStrankaSuggestions" hidden></ul>
+              </div>
             </div>
-          </div>
-          <div class="field">
-            <label class="field-label" for="sledNarTipSel">Tip storitve</label>
-            <select class="field-input" id="sledNarTipSel">
-              <option value="">— brez —</option>
-              <option value="Vzorčenje">Vzorčenje</option>
-              <option value="Gnojenje">Gnojenje</option>
-              <option value="Setev">Setev</option>
-              <option value="Škropljenje">Škropljenje</option>
-              <option value="Žetev">Žetev</option>
-            </select>
-          </div>
-          <div class="field">
-            <label class="field-label" for="sledNarOpisInput">Opis (kaj se bo delalo)</label>
-            <textarea class="field-input" id="sledNarOpisInput" rows="2"></textarea>
-          </div>
-          <div class="wo-field-row">
+            <div class="field">
+              <label class="field-label" for="sledNarTipSel">Tip storitve</label>
+              <select class="field-input" id="sledNarTipSel">
+                <option value="">— brez —</option>
+                <option value="Vzorčenje">Vzorčenje</option>
+                <option value="Gnojenje">Gnojenje</option>
+                <option value="Setev">Setev</option>
+                <option value="Škropljenje">Škropljenje</option>
+                <option value="Žetev">Žetev</option>
+              </select>
+            </div>
             <div class="field">
               <label class="field-label" for="sledNarPaketInput">Paket</label>
               <input type="text" class="field-input" id="sledNarPaketInput" placeholder="npr. Farmer ProAgrar">
@@ -827,9 +823,18 @@
               <input type="number" class="field-input" id="sledNarCenaInput" step="0.01" min="0">
             </div>
           </div>
+          <div class="field">
+            <label class="field-label" for="sledNarOpisInput">Opis (kaj se bo delalo)</label>
+            <textarea class="field-input" id="sledNarOpisInput" rows="2"></textarea>
+          </div>
           <h4 class="sled-gerk-title">GERKi</h4>
+          <div class="field">
+            <label class="field-label" for="sledNarGerkPaste">Prilepi iz Excela (GERK / Ha / Lokacija — stolpci ali vejice)</label>
+            <textarea class="field-input field-textarea" id="sledNarGerkPaste" rows="3" placeholder="npr. 830635, 1367184&#10;ali označi in prilepi 2-3 stolpce iz Excela"></textarea>
+            <button type="button" class="btn btn-secondary btn-sm" id="sledNarGerkPasteBtn">Dodaj iz seznama</button>
+          </div>
           <div id="sledNarGerksList"></div>
-          <button type="button" id="sledNarAddGerkBtn" class="btn btn-secondary btn-sm">+ Dodaj GERK</button>
+          <button type="button" id="sledNarAddGerkBtn" class="btn btn-secondary btn-sm">+ Dodaj GERK ročno</button>
           <div id="sledNarFormError"   class="alert alert-error"   hidden role="alert"></div>
           <div id="sledNarFormSuccess" class="alert alert-success" hidden role="status"></div>
           <div class="form-actions">

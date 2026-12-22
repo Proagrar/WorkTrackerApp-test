@@ -91,6 +91,8 @@ const els = {
   narCenaInput: document.getElementById('sledNarCenaInput'),
   narGerksList: document.getElementById('sledNarGerksList'),
   narAddGerkBtn: document.getElementById('sledNarAddGerkBtn'),
+  narGerkPasteInput: document.getElementById('sledNarGerkPaste'),
+  narGerkPasteBtn: document.getElementById('sledNarGerkPasteBtn'),
   narFormError: document.getElementById('sledNarFormError'),
   narFormSuccess: document.getElementById('sledNarFormSuccess'),
   narCancelBtn: document.getElementById('sledNarCancelBtn'),
@@ -1012,26 +1014,87 @@ function narFilterCustomers(query) {
   const q = query.toLowerCase();
   return narCustomers.filter(c => customerName(c).toLowerCase().includes(q)).slice(0, 8);
 }
-function narShowCustomerSuggestions(matches) {
-  if (!matches.length) { els.narStrankaSuggestions.hidden = true; return; }
+function narShowCustomerSuggestions(matches, query) {
+  // "+ Dodaj novo stranko" always offered alongside any matches — this
+  // whole tab is already admin-only (tabSledenje.hidden = !isAdminView()
+  // in app.js), unlike app.js's own showCustomerSuggestions() which also
+  // gates this on isAdminView() because ITS callers aren't all admin-only.
+  const addNewItem = query
+    ? `<li class="gerk-suggestion-item gerk-suggestion-item--add" data-action="add-new"><span class="gerk-suggestion-code">+ Dodaj novo stranko: "${esc(query)}"</span></li>`
+    : '';
+  if (!matches.length && !addNewItem) { els.narStrankaSuggestions.hidden = true; return; }
   els.narStrankaSuggestions.innerHTML = matches.map(c =>
     `<li class="gerk-suggestion-item" data-id="${esc(c.id)}"><span class="gerk-suggestion-code">${esc(customerName(c))}</span></li>`
-  ).join('');
+  ).join('') + addNewItem;
   els.narStrankaSuggestions.hidden = false;
 }
 els.narStrankaInput.addEventListener('input', () => {
   els.narStrankaId.value = '';
-  narShowCustomerSuggestions(narFilterCustomers(els.narStrankaInput.value.trim()));
+  const q = els.narStrankaInput.value.trim();
+  narShowCustomerSuggestions(narFilterCustomers(q), q);
 });
 els.narStrankaInput.addEventListener('blur', () => {
   setTimeout(() => { els.narStrankaSuggestions.hidden = true; }, 150);
 });
 els.narStrankaSuggestions.addEventListener('mousedown', e => {
+  if (e.target.closest('[data-action="add-new"]')) {
+    els.narStrankaSuggestions.hidden = true;
+    // app.js's modal — exposed as a window bridge (same pattern as
+    // window.selectKarticaCustomer); it calls window.sledenjeNarocilaCustomerCreated
+    // back once the new customer is actually saved (see bottom of this file).
+    window.openAddCustomerModal?.('narocilo', els.narStrankaInput.value.trim());
+    return;
+  }
   const item = e.target.closest('.gerk-suggestion-item');
   if (!item) return;
   const c = narCustomers.find(c => c.id === item.dataset.id);
   if (c) { els.narStrankaInput.value = customerName(c); els.narStrankaId.value = c.id; }
   els.narStrankaSuggestions.hidden = true;
+});
+
+// ── Naročila: GERK-i iz Excel copy/paste (GERK / Ha / Lokacija) ────
+// Isti preprost "tab-separated stolpci ali vejice" vzorec kot app.js-ov
+// parseGerkPasteText, samo brez segmentov (tisti ne obstajajo na tej
+// fazi) in s tretjim neobveznim stolpcem (Lokacija).
+function narParsePasteText(text) {
+  const rawLines = text.split('\n').filter(l => l.trim() !== '');
+  if (!rawLines.length) return [];
+  // Odvrzi morebitno glavo ("GERK  Ha  Lokacija") — njena 2. celica ni število.
+  let lines = rawLines;
+  const firstHa = (lines[0].split('\t')[1] || '').trim();
+  if (firstHa && !/^\d+([.,]\d+)?$/.test(firstHa)) lines = lines.slice(1);
+
+  const entries = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (line.includes('\t')) {
+      const [code, ha, lokacija] = line.split('\t').map(s => s.trim());
+      if (code) entries.push({ code, ha: ha ? ha.replace(',', '.') : null, lokacija: lokacija || null });
+    } else {
+      line.split(/[,;]/).map(s => s.trim()).filter(Boolean)
+        .forEach(code => entries.push({ code, ha: null, lokacija: null }));
+    }
+  }
+  return entries;
+}
+function narApplyPastedGerks(entries) {
+  if (!entries.length) return;
+  const rows = Array.from(els.narGerksList.querySelectorAll('.gerk-row'));
+  // En samoten še prazen privzeti vrstica — odstrani jo namesto da ostane
+  // kot prazna vrstica ob pravkar prilepljenih.
+  if (rows.length === 1 && !rows[0].querySelector('.gerk-code-input').value.trim()) rows[0].remove();
+  const existingCodes = new Set(
+    Array.from(els.narGerksList.querySelectorAll('.gerk-code-input')).map(i => i.value.trim()).filter(Boolean)
+  );
+  for (const { code, ha, lokacija } of entries) {
+    if (!code || existingCodes.has(code)) continue;
+    narAddGerkRow(code, ha, lokacija);
+    existingCodes.add(code);
+  }
+}
+els.narGerkPasteBtn.addEventListener('click', () => {
+  narApplyPastedGerks(narParsePasteText(els.narGerkPasteInput.value));
+  els.narGerkPasteInput.value = '';
 });
 
 function openNarocilaModal(n = null) {
@@ -2345,4 +2408,23 @@ window.sledenjeClearSelections = () => {
   clearSelection();
   clearSegSelection();
   clearBoxSelection();
+};
+
+// Called from app.js's addCustomerForm submit handler once a new customer
+// created via the Naročila modal's "+ Dodaj novo stranko" (context
+// 'narocilo') is actually saved — same window-bridge pattern as
+// window.selectKarticaCustomer. app.js's own `customers` array doesn't
+// overlap with this module's narCustomers, so re-fetch the row here
+// rather than trying to pass the whole object across the module boundary.
+window.sledenjeNarocilaCustomerCreated = async (id) => {
+  const { data } = await supabase.from('customers')
+    .select('id, naziv, company_name, contact_name, phone, email, address_street, address_city, address_post_code, country')
+    .eq('id', id).single();
+  if (!data) return;
+  narCustomers.push(data);
+  narCustomers.sort((a, b) => customerName(a).localeCompare(customerName(b)));
+  if (!els.narModal.hidden) {
+    els.narStrankaInput.value = customerName(data);
+    els.narStrankaId.value = data.id;
+  }
 };
