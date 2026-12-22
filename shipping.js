@@ -965,6 +965,25 @@ els.narSearch.addEventListener('input', renderNarocila);
 els.narStatusFilter.addEventListener('change', renderNarocila);
 
 // ── Naročila: ustvari/uredi modal ──────────────────────────────
+// Ha se samodejno izpolni iz registra (fields.area_ha, isti vir kot GERK
+// registrske meje) — isti vzorec kot app.js-ovo "+ Dodaj GERK-e" na
+// obstoječem nalogu (app.js:4780-4781), samo tu kot lasten poizvedba, ker
+// shipping.js nima dostopa do app.js-ovega stanja. Vedno scopano na
+// izbrano stranko (GERK kode se lahko podvajajo med SI/HR strankami —
+// glej feedback_gerk_scrape_country_collision), zato brez stranke
+// (narStrankaId še prazen) samodejno izpolnjevanje preskoči.
+async function narAutofillHa(codeInput, haInput) {
+  const code = codeInput.value.trim();
+  const strankaId = els.narStrankaId.value;
+  if (!code || haInput.value || !strankaId) return;
+  const { data } = await supabase.from('fields').select('area_ha')
+    .eq('customer_id', strankaId).eq('cadastre_id', code).maybeSingle();
+  if (data?.area_ha != null && !haInput.value) haInput.value = data.area_ha;
+}
+function narAutofillAllHa() {
+  els.narGerksList.querySelectorAll('.gerk-row').forEach(row =>
+    narAutofillHa(row.querySelector('.gerk-code-input'), row.querySelector('.gerk-ha-input')));
+}
 function narAddGerkRow(code = '', ha = '', lokacija = '') {
   const row = document.createElement('div');
   row.className = 'gerk-row';
@@ -973,18 +992,22 @@ function narAddGerkRow(code = '', ha = '', lokacija = '') {
       <div class="gerk-wrap">
         <input type="text" class="field-input gerk-code-input" placeholder="GERK številka ali ime" autocomplete="off">
       </div>
-      <input type="number" class="field-input gerk-ha-input" placeholder="ha" step="0.0001" min="0" max="9999">
+      <input type="number" class="field-input gerk-ha-input" placeholder="ha (samodejno iz registra)" step="0.0001" min="0" max="9999">
       <button type="button" class="gerk-remove-btn" aria-label="Odstrani">✕</button>
     </div>
     <input type="text" class="field-input gerk-lokacija-input" placeholder="Lokacija (neobvezno)" autocomplete="off">`;
-  row.querySelector('.gerk-code-input').value = code;
-  if (ha !== '' && ha != null) row.querySelector('.gerk-ha-input').value = ha;
+  const codeInput = row.querySelector('.gerk-code-input');
+  const haInput = row.querySelector('.gerk-ha-input');
+  codeInput.value = code;
+  if (ha !== '' && ha != null) haInput.value = ha;
   if (lokacija) row.querySelector('.gerk-lokacija-input').value = lokacija;
+  codeInput.addEventListener('blur', () => narAutofillHa(codeInput, haInput));
   row.querySelector('.gerk-remove-btn').addEventListener('click', () => {
     row.remove();
     if (!els.narGerksList.querySelector('.gerk-row')) narAddGerkRow();
   });
   els.narGerksList.appendChild(row);
+  if (code) narAutofillHa(codeInput, haInput);
   return row;
 }
 function narGetFormGerks() {
@@ -1048,7 +1071,11 @@ els.narStrankaSuggestions.addEventListener('mousedown', e => {
   const item = e.target.closest('.gerk-suggestion-item');
   if (!item) return;
   const c = narCustomers.find(c => c.id === item.dataset.id);
-  if (c) { els.narStrankaInput.value = customerName(c); els.narStrankaId.value = c.id; }
+  if (c) {
+    els.narStrankaInput.value = customerName(c);
+    els.narStrankaId.value = c.id;
+    narAutofillAllHa();
+  }
   els.narStrankaSuggestions.hidden = true;
 });
 
@@ -1162,16 +1189,34 @@ els.narForm.addEventListener('submit', async e => {
 });
 
 // ── Naročila: potrditveno besedilo (SMS/email) ─────────────────
+// Št. gerkov, ha, tip storitve in dogovorjena cena so obvezni podatki
+// tega besedila (Matej, 2026-12-22) — preverjeno v openNarocilaConfirmModal
+// pred odprtjem, zato tu lahko brez "?" / pogojnih delov predpostavimo,
+// da so vsi štirje že na voljo.
 function narConfirmMessageFor(n) {
   const ha = narTotalHa(n);
   const count = (n.narocila_gerki || []).length;
-  const parts = [`Hvala za vaše naročilo. Izvedli bomo ${ha > 0 ? ha.toFixed(2) : '?'} ha na ${count || '?'} gerkih`];
+  const parts = [`Hvala za vaše naročilo. Izvedli bomo ${ha.toFixed(2)} ha na ${count} gerkih, ${n.tip_storitve}`];
   if (n.paket) parts.push(`, paket ${n.paket}`);
-  if (n.cena != null) parts.push(`, cena s popustom ${Number(n.cena).toFixed(2)} € + DDV`);
+  parts.push(`, dogovorjena cena ${Number(n.cena).toFixed(2)} € + DDV`);
   parts.push('. Z OK potrdite pravilnost naročila in strinjanje s splošnimi pogoji objavljenimi na proagrar.si.');
   return parts.join('');
 }
+// Samo odpre modal in pripravi besedilo — dejansko pošiljanje je ločen
+// korak (gumb SMS/Email znotraj modala), ta funkcija sama po sebi nič ne
+// pošlje ne zapiše (Matej, 2026-12-22: "naj samo odpre modal in zgenerira
+// besedilo").
 function openNarocilaConfirmModal(n) {
+  const ha = narTotalHa(n);
+  const gerkCount = (n.narocila_gerki || []).length;
+  const missing = [];
+  if (!gerkCount || !(ha > 0)) missing.push('vsaj en GERK s ha (dodaj GERK — ha se izpolni samodejno iz registra)');
+  if (!n.tip_storitve) missing.push('tip storitve');
+  if (n.cena == null) missing.push('dogovorjena cena');
+  if (missing.length) {
+    alert(`Pred pošiljanjem potrditve dopolnite (Uredi): ${missing.join(', ')}.`);
+    return;
+  }
   const phone = n.customers?.phone?.trim();
   const email = n.customers?.email?.trim();
   const hasAddress = !!(n.customers?.address_street?.trim() && n.customers?.address_city?.trim());
@@ -2426,5 +2471,6 @@ window.sledenjeNarocilaCustomerCreated = async (id) => {
   if (!els.narModal.hidden) {
     els.narStrankaInput.value = customerName(data);
     els.narStrankaId.value = data.id;
+    narAutofillAllHa();
   }
 };
