@@ -515,7 +515,8 @@
              s #sledViewOrders/#sledViewSegments. -->
         <div class="sled-sticky-bar">
           <div class="fert-subnav" role="tablist" aria-label="Sledenje naročilom">
-            <button type="button" class="fert-subnav-btn fert-subnav-btn--active" role="tab" aria-selected="true" data-sled-view="orders">Naročila</button>
+            <button type="button" class="fert-subnav-btn fert-subnav-btn--active" role="tab" aria-selected="true" data-sled-view="narocila">Naročila</button>
+            <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-sled-view="orders">Delovni nalogi</button>
             <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-sled-view="segments">Segmenti</button>
             <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-sled-view="boxes">Pošiljke</button>
             <button type="button" class="fert-subnav-btn" role="tab" aria-selected="false" data-sled-view="invoices">Računi</button>
@@ -602,9 +603,36 @@
             </label>
           </div>
         </div>
-        <!-- Naročila — every delovni_nalog with its sample-pipeline progress.
-             Klik na vrstico (razen na checkbox) odpre #sledOrderModal. -->
-        <div id="sledViewOrders" class="fert-view">
+        <!-- Naročila — faza pred delovnim nalogom: glava posla (stranka,
+             paket, cena, gerki), iz katere se generira SMS/email besedilo za
+             potrditev stranke, in ob potrditvi "Kreiraj delovni nalog"
+             (Matej, delavnica 20261218). Lastna orodna vrstica znotraj
+             view-a (ne sticky-bar), po vzoru #sledViewInvoices. -->
+        <div id="sledViewNarocila" class="fert-view">
+          <div class="sled-narocila-toolbar">
+            <label class="fert-field">
+              <input type="search" id="sledNarSearch" class="field-input fert-input" placeholder="Št., stranka ali paket">
+            </label>
+            <select id="sledNarStatusFilter" class="field-input fert-input sled-narocila-status-filter">
+              <option value="">Vsi statusi</option>
+              <option value="Osnutek">Osnutek</option>
+              <option value="Čaka potrditev">Čaka potrditev</option>
+              <option value="Potrjeno">Potrjeno</option>
+            </select>
+            <button type="button" id="sledNarAddBtn" class="btn btn-primary btn-sm">+ Novo naročilo</button>
+          </div>
+          <div class="reports-table-wrap">
+            <table class="evidenca-table fert-table sled-table">
+              <thead><tr><th>Št.</th><th>Stranka</th><th>Opis / paket</th><th class="fert-num">Ha</th><th class="fert-num">Gerkov</th><th class="fert-num">Cena</th><th>Status</th><th>DN</th><th></th></tr></thead>
+              <tbody id="sledNarRows"></tbody>
+            </table>
+          </div>
+        </div>
+        <!-- Delovni nalogi — every delovni_nalog with its sample-pipeline
+             progress. Klik na vrstico (razen na checkbox) odpre
+             #sledOrderModal. (Id/view-ime "orders"/sledViewOrders iz
+             zgodovinskih razlogov — gumb se zdaj imenuje "Delovni nalogi".) -->
+        <div id="sledViewOrders" class="fert-view" hidden>
           <div class="reports-table-wrap">
             <table class="evidenca-table fert-table sled-table">
               <thead><tr><th><input type="checkbox" id="sledSelectAllCb" aria-label="Izberi vse"></th><th>Nalog</th><th>Stranka</th><th class="fert-num">Gerki</th><th class="fert-num">Vzorci</th><th class="fert-num">Ha</th><th title="Datum vzorčenja">Vzorčeno</th><th title="Datum pošiljanja">Poslano</th><th title="Datum prejetja analize">Prejeto</th><th>Status</th><th>Račun</th><th title="Pripravi račun">🧾</th></tr></thead>
@@ -744,6 +772,101 @@
           <div class="form-actions">
             <button type="button" id="sledSendDateCancelBtn" class="btn btn-secondary btn-flex">Prekliči</button>
             <button type="button" id="sledSendDateConfirmBtn" class="btn btn-primary btn-flex">Potrdi</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Sledenje naročilom — Naročila: ustvari/uredi naročilo (glava +
+         GERK vrstice koda/ha/lokacija, brez segmentov — ti pridejo šele na
+         pravem delovnem nalogu). Stranka mora že obstajati v Strankah, ni
+         inline ustvarjanja tu (Matej, delavnica 20261218). -->
+    <div id="sledNarocilaModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="sledNarocilaModalTitle">
+      <div class="modal-sheet modal-sheet-wide">
+        <div class="modal-handle" aria-hidden="true"></div>
+        <div class="modal-head">
+          <h3 id="sledNarocilaModalTitle" class="modal-title">Novo naročilo</h3>
+          <button id="sledNarocilaModalClose" class="btn btn-icon" aria-label="Zapri">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <line x1="3" y1="3" x2="17" y2="17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <line x1="17" y1="3" x2="3" y2="17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+        <form id="sledNarocilaForm" class="work-form">
+          <div class="field">
+            <label class="field-label" for="sledNarStrankaInput">Stranka</label>
+            <div class="gerk-wrap">
+              <input type="text" class="field-input" id="sledNarStrankaInput" placeholder="Išči stranko …" autocomplete="off">
+              <input type="hidden" id="sledNarStrankaId">
+              <ul class="gerk-suggestions" id="sledNarStrankaSuggestions" hidden></ul>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="sledNarTipSel">Tip storitve</label>
+            <select class="field-input" id="sledNarTipSel">
+              <option value="">— brez —</option>
+              <option value="Vzorčenje">Vzorčenje</option>
+              <option value="Gnojenje">Gnojenje</option>
+              <option value="Setev">Setev</option>
+              <option value="Škropljenje">Škropljenje</option>
+              <option value="Žetev">Žetev</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="sledNarOpisInput">Opis (kaj se bo delalo)</label>
+            <textarea class="field-input" id="sledNarOpisInput" rows="2"></textarea>
+          </div>
+          <div class="wo-field-row">
+            <div class="field">
+              <label class="field-label" for="sledNarPaketInput">Paket</label>
+              <input type="text" class="field-input" id="sledNarPaketInput" placeholder="npr. Farmer ProAgrar">
+            </div>
+            <div class="field">
+              <label class="field-label" for="sledNarCenaInput">Cena s popustom (€)</label>
+              <input type="number" class="field-input" id="sledNarCenaInput" step="0.01" min="0">
+            </div>
+          </div>
+          <h4 class="sled-gerk-title">GERKi</h4>
+          <div id="sledNarGerksList"></div>
+          <button type="button" id="sledNarAddGerkBtn" class="btn btn-secondary btn-sm">+ Dodaj GERK</button>
+          <div id="sledNarFormError"   class="alert alert-error"   hidden role="alert"></div>
+          <div id="sledNarFormSuccess" class="alert alert-success" hidden role="status"></div>
+          <div class="form-actions">
+            <button type="button" id="sledNarCancelBtn" class="btn btn-secondary btn-flex">Prekliči</button>
+            <button type="submit" id="sledNarSaveBtn" class="btn btn-primary btn-flex">
+              <span class="btn-label">Shrani</span>
+              <span class="btn-spinner" hidden aria-hidden="true"></span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ── Sledenje naročilom — Naročila: generiraj in pošlji SMS/email
+         besedilo za potrditev. Brez SMS/email gateway-a v tej app — gumba
+         odpreta sms:/mailto: povezavo (native sestavljalnik na napravi). -->
+    <div id="sledNarocilaConfirmModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="sledNarocilaConfirmModalTitle">
+      <div class="modal-sheet modal-sheet-compact">
+        <div class="modal-handle" aria-hidden="true"></div>
+        <div class="modal-head">
+          <h3 id="sledNarocilaConfirmModalTitle" class="modal-title">Pošlji potrditev</h3>
+          <button id="sledNarocilaConfirmModalClose" class="btn btn-icon" aria-label="Zapri">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <line x1="3" y1="3" x2="17" y2="17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <line x1="17" y1="3" x2="3" y2="17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+        <div class="work-form">
+          <p id="sledNarocilaConfirmWho" class="field-hint"></p>
+          <div class="field">
+            <label class="field-label" for="sledNarocilaConfirmText">Besedilo</label>
+            <textarea class="field-input" id="sledNarocilaConfirmText" rows="5"></textarea>
+          </div>
+          <div class="form-actions">
+            <button type="button" id="sledNarocilaConfirmSmsBtn" class="btn btn-secondary btn-flex">📱 Pošlji SMS</button>
+            <button type="button" id="sledNarocilaConfirmEmailBtn" class="btn btn-secondary btn-flex">✉️ Pošlji Email</button>
           </div>
         </div>
       </div>

@@ -73,6 +73,34 @@ const els = {
   invoicesSummary: document.getElementById('sledInvoicesSummary'),
   invoicesRefreshBtn: document.getElementById('sledInvoicesRefreshBtn'),
   invoicesDatalist: document.getElementById('sledInvoicesDatalist'),
+  viewNarocila: document.getElementById('sledViewNarocila'),
+  narRows: document.getElementById('sledNarRows'),
+  narSearch: document.getElementById('sledNarSearch'),
+  narStatusFilter: document.getElementById('sledNarStatusFilter'),
+  narAddBtn: document.getElementById('sledNarAddBtn'),
+  narModal: document.getElementById('sledNarocilaModal'),
+  narModalClose: document.getElementById('sledNarocilaModalClose'),
+  narModalTitle: document.getElementById('sledNarocilaModalTitle'),
+  narForm: document.getElementById('sledNarocilaForm'),
+  narStrankaInput: document.getElementById('sledNarStrankaInput'),
+  narStrankaId: document.getElementById('sledNarStrankaId'),
+  narStrankaSuggestions: document.getElementById('sledNarStrankaSuggestions'),
+  narTipSel: document.getElementById('sledNarTipSel'),
+  narOpisInput: document.getElementById('sledNarOpisInput'),
+  narPaketInput: document.getElementById('sledNarPaketInput'),
+  narCenaInput: document.getElementById('sledNarCenaInput'),
+  narGerksList: document.getElementById('sledNarGerksList'),
+  narAddGerkBtn: document.getElementById('sledNarAddGerkBtn'),
+  narFormError: document.getElementById('sledNarFormError'),
+  narFormSuccess: document.getElementById('sledNarFormSuccess'),
+  narCancelBtn: document.getElementById('sledNarCancelBtn'),
+  narSaveBtn: document.getElementById('sledNarSaveBtn'),
+  narConfirmModal: document.getElementById('sledNarocilaConfirmModal'),
+  narConfirmModalClose: document.getElementById('sledNarocilaConfirmModalClose'),
+  narConfirmWho: document.getElementById('sledNarocilaConfirmWho'),
+  narConfirmText: document.getElementById('sledNarocilaConfirmText'),
+  narConfirmSmsBtn: document.getElementById('sledNarocilaConfirmSmsBtn'),
+  narConfirmEmailBtn: document.getElementById('sledNarocilaConfirmEmailBtn'),
 };
 
 // Same controlled list as app.js's SAMPLE_ACTIONS (sampling_note) — small
@@ -82,6 +110,10 @@ const SAMPLE_ACTIONS = ['ne pobereš', 'Zavržen', 'združi', 'združi_1', 'zdru
 
 let orders = [];
 let boxes = [];
+let narocila = [];
+let narCustomers = []; // standalone customers fetch (incl. phone/email/address) for the stranka picker — narocila can exist before any delovni_nalog does
+let narEditingId = null; // id of the naročilo being edited, or null while creating a new one
+let narConfirmNarociloId = null; // which naročilo #sledNarocilaConfirmModal is currently open for
 let mmInvoiceById = {}; // minimax_racun_id -> mm_issued_invoices row (admin-only read) — real Osnutek/Izdan/Plačan status
 let currentOrderId = null;
 let selectedOrderIds = new Set();
@@ -195,10 +227,12 @@ async function loadAll() {
     { data: mmInvoiceRows },
     { data: mmInvoiceLineRows },
     { data: mmCustomerRows },
+    { data: narData },
+    { data: narCustomerRows },
   ] = await Promise.all([
     supabase.from('delovni_nalogi')
       .select(`id, stevilka, status, ustvarjen, deleted_at, datum_vzorcenja,
-        zakljucen_brez_racuna_at, opomba_zakljucek, stranka_id,
+        zakljucen_brez_racuna_at, opomba_zakljucek, stranka_id, narocilo_id,
         customers(naziv, company_name, contact_name, minimax_customer_id, vat_number), profiles(full_name),
         delovni_nalogi_gerki(id, gerk_code, kolicina_ha, field_id, fields(name),
           delovni_nalogi_vzorci(id, sample_no, box_id, sampling_note, area_ha, sample_boxes(id, label, status, sent_at), lab_soil_result(${LAB_COLS}))),
@@ -220,6 +254,18 @@ async function loadAll() {
     // a work order's hectares, same signal Link-WorkOrdersToInvoices.js uses.
     supabase.from('mm_issued_invoice_rows').select('issued_invoice_id, quantity, item_name').eq('is_current', true),
     supabase.from('mm_customers').select('minimax_id, name, vat_identification_number, tax_number'),
+    supabase.from('narocila')
+      .select(`id, stevilka, stranka_id, tip_storitve, opis, paket, cena, status, sent_at, sent_via, confirmed_at, created_at,
+        customers(naziv, company_name, contact_name, phone, email, address_street, address_city, address_post_code, country),
+        narocila_gerki(id, gerk_code, kolicina_ha, lokacija)`)
+      .order('created_at', { ascending: false }),
+    // Standalone fetch (not joined off delovni_nalogi, unlike the customers
+    // above) — a naročilo's stranka picker needs every customer, including
+    // ones with no delovni_nalog yet at all.
+    supabase.from('customers')
+      .select('id, naziv, company_name, contact_name, phone, email, address_street, address_city, address_post_code, country')
+      .is('deleted_at', null)
+      .order('naziv'),
   ]);
   const error = orderError || boxError;
   if (error) {
@@ -228,6 +274,8 @@ async function loadAll() {
   }
   orders = orderData ?? [];
   boxes = boxData ?? [];
+  narocila = narData ?? [];
+  narCustomers = narCustomerRows ?? [];
   mmInvoiceById = Object.fromEntries((mmInvoiceRows ?? []).map((inv) => [inv.minimax_id, inv]));
   buildInvoiceMatchIndex(mmInvoiceRows ?? [], mmInvoiceLineRows ?? [], mmCustomerRows ?? []);
   for (const id of selectedOrderIds) if (!orders.some(o => o.id === id)) selectedOrderIds.delete(id);
@@ -238,6 +286,7 @@ async function loadAll() {
   renderSegmentRows();
   renderBoxesList();
   renderInvoiceMatches();
+  renderNarocila();
   updateSledSelectionBar();
   updateSledSegSelectionBar();
 }
@@ -851,7 +900,331 @@ els.invoicesBody.addEventListener('click', e => {
   }
 });
 
-// ── Naročila view ──────────────────────────────────────────────
+// ── Naročila (faza pred delovnim nalogom) ──────────────────────────
+// Glava posla (stranka, paket, cena, gerki) iz katere se generira SMS/email
+// besedilo za potrditev stranke in, po potrditvi, pravi delovni nalog
+// (Matej, delavnica 20261218). Lastno stanje/render, ločeno od spodnjega
+// "Delovni nalogi" view-a (orders/renderOrders) — edina povezava je
+// delovni_nalogi.narocilo_id, prebran v loadAll()'s delovni_nalogi select.
+function narTotalHa(n) {
+  return (n.narocila_gerki || []).reduce((s, g) => s + (Number(g.kolicina_ha) || 0), 0);
+}
+function linkedWorkOrdersOf(n) {
+  return orders.filter(o => o.narocilo_id === n.id);
+}
+const NAR_STATUS_BADGE = { 'Osnutek': 'fert-badge--neutral', 'Čaka potrditev': 'fert-badge--warn', 'Potrjeno': 'fert-badge--ok' };
+
+function filteredNarocila() {
+  const q = els.narSearch.value.trim().toLowerCase();
+  const statusFilter = els.narStatusFilter.value;
+  return narocila.filter(n => {
+    if (statusFilter && n.status !== statusFilter) return false;
+    if (!q) return true;
+    return (n.stevilka || '').toLowerCase().includes(q)
+      || customerName(n.customers).toLowerCase().includes(q)
+      || (n.paket || '').toLowerCase().includes(q);
+  });
+}
+
+function renderNarocila() {
+  const rows = filteredNarocila();
+  if (!rows.length) {
+    els.narRows.innerHTML = `<tr><td colspan="9" class="fert-empty">${narocila.length ? 'Ni zadetkov.' : 'Ni naročil.'}</td></tr>`;
+    return;
+  }
+  els.narRows.innerHTML = rows.map(n => {
+    const ha = narTotalHa(n);
+    const gerkCount = (n.narocila_gerki || []).length;
+    const linkedDn = linkedWorkOrdersOf(n);
+    const cls = NAR_STATUS_BADGE[n.status] ?? 'fert-badge--neutral';
+    const canSend = n.status !== 'Potrjeno';
+    const canConfirm = !!n.sent_at && n.status !== 'Potrjeno';
+    const canCreateDn = n.status === 'Potrjeno';
+    return `<tr>
+      <td>${esc(n.stevilka)}</td>
+      <td class="fert-strong">${esc(customerName(n.customers))}</td>
+      <td>${esc(n.paket || n.opis || '—')}</td>
+      <td class="fert-num">${ha > 0 ? ha.toFixed(2) : '—'}</td>
+      <td class="fert-num">${gerkCount}</td>
+      <td class="fert-num">${n.cena != null ? Number(n.cena).toFixed(2) + ' €' : '—'}</td>
+      <td><span class="fert-badge ${cls}">${esc(n.status)}</span></td>
+      <td>${linkedDn.length ? esc(linkedDn.map(o => o.stevilka).join(', ')) : '—'}</td>
+      <td class="sled-invoice-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-action="nar-edit" data-id="${esc(n.id)}">Uredi</button>
+        ${canSend ? `<button type="button" class="btn btn-secondary btn-sm" data-action="nar-send" data-id="${esc(n.id)}">Pošlji potrditev</button>` : ''}
+        ${canConfirm ? `<button type="button" class="btn btn-secondary btn-sm" data-action="nar-confirm" data-id="${esc(n.id)}">Potrdi</button>` : ''}
+        ${canCreateDn ? `<button type="button" class="btn btn-primary btn-sm" data-action="nar-create-dn" data-id="${esc(n.id)}">Kreiraj delovni nalog</button>` : ''}
+        <button type="button" class="btn btn-danger btn-sm" data-action="nar-delete" data-id="${esc(n.id)}">Izbriši</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+els.narSearch.addEventListener('input', renderNarocila);
+els.narStatusFilter.addEventListener('change', renderNarocila);
+
+// ── Naročila: ustvari/uredi modal ──────────────────────────────
+function narAddGerkRow(code = '', ha = '', lokacija = '') {
+  const row = document.createElement('div');
+  row.className = 'gerk-row';
+  row.innerHTML = `
+    <div class="gerk-row-main">
+      <div class="gerk-wrap">
+        <input type="text" class="field-input gerk-code-input" placeholder="GERK številka ali ime" autocomplete="off">
+      </div>
+      <input type="number" class="field-input gerk-ha-input" placeholder="ha" step="0.0001" min="0" max="9999">
+      <button type="button" class="gerk-remove-btn" aria-label="Odstrani">✕</button>
+    </div>
+    <input type="text" class="field-input gerk-lokacija-input" placeholder="Lokacija (neobvezno)" autocomplete="off">`;
+  row.querySelector('.gerk-code-input').value = code;
+  if (ha !== '' && ha != null) row.querySelector('.gerk-ha-input').value = ha;
+  if (lokacija) row.querySelector('.gerk-lokacija-input').value = lokacija;
+  row.querySelector('.gerk-remove-btn').addEventListener('click', () => {
+    row.remove();
+    if (!els.narGerksList.querySelector('.gerk-row')) narAddGerkRow();
+  });
+  els.narGerksList.appendChild(row);
+  return row;
+}
+function narGetFormGerks() {
+  return Array.from(els.narGerksList.querySelectorAll('.gerk-row')).map(row => ({
+    code: row.querySelector('.gerk-code-input').value.trim(),
+    ha: row.querySelector('.gerk-ha-input').value ? parseFloat(row.querySelector('.gerk-ha-input').value) : null,
+    lokacija: row.querySelector('.gerk-lokacija-input').value.trim() || null,
+  })).filter(g => g.code);
+}
+function narHideFormFeedback() {
+  els.narFormError.hidden = true;
+  els.narFormSuccess.hidden = true;
+}
+function narShowFormError(msg) {
+  els.narFormError.textContent = msg;
+  els.narFormError.hidden = false;
+  els.narFormSuccess.hidden = true;
+}
+function narSetSaveLoading(on) {
+  els.narSaveBtn.disabled = on;
+  els.narCancelBtn.disabled = on;
+  els.narSaveBtn.querySelector('.btn-label').hidden = on;
+  els.narSaveBtn.querySelector('.btn-spinner').hidden = !on;
+}
+function narFilterCustomers(query) {
+  if (!query) return [];
+  const q = query.toLowerCase();
+  return narCustomers.filter(c => customerName(c).toLowerCase().includes(q)).slice(0, 8);
+}
+function narShowCustomerSuggestions(matches) {
+  if (!matches.length) { els.narStrankaSuggestions.hidden = true; return; }
+  els.narStrankaSuggestions.innerHTML = matches.map(c =>
+    `<li class="gerk-suggestion-item" data-id="${esc(c.id)}"><span class="gerk-suggestion-code">${esc(customerName(c))}</span></li>`
+  ).join('');
+  els.narStrankaSuggestions.hidden = false;
+}
+els.narStrankaInput.addEventListener('input', () => {
+  els.narStrankaId.value = '';
+  narShowCustomerSuggestions(narFilterCustomers(els.narStrankaInput.value.trim()));
+});
+els.narStrankaInput.addEventListener('blur', () => {
+  setTimeout(() => { els.narStrankaSuggestions.hidden = true; }, 150);
+});
+els.narStrankaSuggestions.addEventListener('mousedown', e => {
+  const item = e.target.closest('.gerk-suggestion-item');
+  if (!item) return;
+  const c = narCustomers.find(c => c.id === item.dataset.id);
+  if (c) { els.narStrankaInput.value = customerName(c); els.narStrankaId.value = c.id; }
+  els.narStrankaSuggestions.hidden = true;
+});
+
+function openNarocilaModal(n = null) {
+  narEditingId = n?.id ?? null;
+  els.narModalTitle.textContent = n ? `Uredi naročilo ${n.stevilka}` : 'Novo naročilo';
+  narHideFormFeedback();
+  els.narStrankaInput.value = n ? customerName(n.customers) : '';
+  els.narStrankaId.value = n?.stranka_id ?? '';
+  els.narTipSel.value = n?.tip_storitve ?? '';
+  els.narOpisInput.value = n?.opis ?? '';
+  els.narPaketInput.value = n?.paket ?? '';
+  els.narCenaInput.value = n?.cena ?? '';
+  els.narGerksList.innerHTML = '';
+  const gerki = n?.narocila_gerki ?? [];
+  if (gerki.length) gerki.forEach(g => narAddGerkRow(g.gerk_code, g.kolicina_ha, g.lokacija));
+  else narAddGerkRow();
+  showModal(els.narModal);
+}
+function closeNarocilaModal() { hideModal(els.narModal); }
+els.narAddBtn.addEventListener('click', () => openNarocilaModal());
+els.narCancelBtn.addEventListener('click', closeNarocilaModal);
+els.narModalClose.addEventListener('click', closeNarocilaModal);
+els.narModal.addEventListener('click', e => { if (e.target === els.narModal) closeNarocilaModal(); });
+els.narAddGerkBtn.addEventListener('click', () => narAddGerkRow());
+
+els.narForm.addEventListener('submit', async e => {
+  e.preventDefault();
+  narHideFormFeedback();
+  if (!els.narStrankaId.value) return narShowFormError('Izberite stranko iz seznama.');
+  const gerkRows = narGetFormGerks();
+  narSetSaveLoading(true);
+
+  const payload = {
+    stranka_id: els.narStrankaId.value,
+    tip_storitve: els.narTipSel.value || null,
+    opis: els.narOpisInput.value.trim() || null,
+    paket: els.narPaketInput.value.trim() || null,
+    cena: els.narCenaInput.value ? parseFloat(els.narCenaInput.value) : null,
+  };
+
+  let narocioId = narEditingId;
+  if (narocioId) {
+    const { error } = await supabase.from('narocila').update(payload).eq('id', narocioId);
+    if (error) { narSetSaveLoading(false); return narShowFormError('Napaka pri shranjevanju: ' + error.message); }
+    // Zamenjaj GERK vrstice v celoti — enostavneje in dovolj za ta obseg
+    // (naročilo redko nosi več kot nekaj vrstic).
+    const { error: delError } = await supabase.from('narocila_gerki').delete().eq('narocilo_id', narocioId);
+    if (delError) { narSetSaveLoading(false); return narShowFormError('Napaka pri brisanju starih GERK vrstic: ' + delError.message); }
+  } else {
+    const { data, error } = await supabase.from('narocila').insert(payload).select('id').single();
+    if (error) { narSetSaveLoading(false); return narShowFormError('Napaka pri shranjevanju: ' + error.message); }
+    narocioId = data.id;
+  }
+
+  if (gerkRows.length) {
+    const { error: gerkError } = await supabase.from('narocila_gerki').insert(
+      gerkRows.map(g => ({ narocilo_id: narocioId, gerk_code: g.code, kolicina_ha: g.ha, lokacija: g.lokacija }))
+    );
+    if (gerkError) { narSetSaveLoading(false); return narShowFormError('Naročilo shranjeno, a GERKi niso: ' + gerkError.message); }
+  }
+
+  narSetSaveLoading(false);
+  closeNarocilaModal();
+  await loadAll();
+});
+
+// ── Naročila: potrditveno besedilo (SMS/email) ─────────────────
+function narConfirmMessageFor(n) {
+  const ha = narTotalHa(n);
+  const count = (n.narocila_gerki || []).length;
+  const parts = [`Hvala za vaše naročilo. Izvedli bomo ${ha > 0 ? ha.toFixed(2) : '?'} ha na ${count || '?'} gerkih`];
+  if (n.paket) parts.push(`, paket ${n.paket}`);
+  if (n.cena != null) parts.push(`, cena s popustom ${Number(n.cena).toFixed(2)} € + DDV`);
+  parts.push('. Z OK potrdite pravilnost naročila in strinjanje s splošnimi pogoji objavljenimi na proagrar.si.');
+  return parts.join('');
+}
+function openNarocilaConfirmModal(n) {
+  const phone = n.customers?.phone?.trim();
+  const email = n.customers?.email?.trim();
+  const hasAddress = !!(n.customers?.address_street?.trim() && n.customers?.address_city?.trim());
+  if (!(phone || email) || !hasAddress) {
+    alert(`Stranka "${customerName(n.customers)}" nima vpisanega telefona/emaila ali naslova — dopolnite podatke stranke v Strankah, preden pošljete potrditev.`);
+    return;
+  }
+  narConfirmNarociloId = n.id;
+  els.narConfirmWho.textContent = `${customerName(n.customers)} · ${phone || '—'} · ${email || '—'}`;
+  els.narConfirmText.value = narConfirmMessageFor(n);
+  els.narConfirmSmsBtn.hidden = !phone;
+  els.narConfirmEmailBtn.hidden = !email;
+  showModal(els.narConfirmModal);
+}
+function closeNarocilaConfirmModal() { hideModal(els.narConfirmModal); narConfirmNarociloId = null; }
+els.narConfirmModalClose.addEventListener('click', closeNarocilaConfirmModal);
+els.narConfirmModal.addEventListener('click', e => { if (e.target === els.narConfirmModal) closeNarocilaConfirmModal(); });
+
+async function markNarocilaSent(via) {
+  const n = narocila.find(x => x.id === narConfirmNarociloId);
+  if (!n) return;
+  const { error } = await supabase.from('narocila').update({
+    sent_at: new Date().toISOString(),
+    sent_via: via,
+    status: n.status === 'Osnutek' ? 'Čaka potrditev' : n.status,
+  }).eq('id', n.id);
+  if (error) { alert('Napaka pri označevanju kot poslano: ' + error.message); return; }
+  closeNarocilaConfirmModal();
+  await loadAll();
+}
+els.narConfirmSmsBtn.addEventListener('click', () => {
+  const n = narocila.find(x => x.id === narConfirmNarociloId);
+  if (!n?.customers?.phone) return;
+  window.location.href = `sms:${n.customers.phone.trim()}?body=${encodeURIComponent(els.narConfirmText.value)}`;
+  markNarocilaSent('sms');
+});
+els.narConfirmEmailBtn.addEventListener('click', () => {
+  const n = narocila.find(x => x.id === narConfirmNarociloId);
+  if (!n?.customers?.email) return;
+  window.location.href = `mailto:${n.customers.email.trim()}?subject=${encodeURIComponent(`Potrditev naročila ${n.stevilka}`)}&body=${encodeURIComponent(els.narConfirmText.value)}`;
+  markNarocilaSent('email');
+});
+
+// ── Naročila: potrdi / izbriši / kreiraj delovni nalog ─────────
+async function confirmNarocilo(n) {
+  if (!confirm(`Označim naročilo ${n.stevilka} kot potrjeno s strani stranke?`)) return;
+  const { data: { user } } = await supabase.auth.getUser();
+  const { error } = await supabase.from('narocila').update({
+    status: 'Potrjeno', confirmed_at: new Date().toISOString(), confirmed_by: user?.id ?? null,
+  }).eq('id', n.id);
+  if (error) { alert('Napaka: ' + error.message); return; }
+  await loadAll();
+}
+async function deleteNarocilo(n) {
+  if (!confirm(`Izbrišem naročilo ${n.stevilka}? Tega ni mogoče razveljaviti.`)) return;
+  const { error } = await supabase.from('narocila').delete().eq('id', n.id);
+  if (error) { alert('Napaka pri brisanju: ' + error.message); return; }
+  await loadAll();
+}
+// Neposreden insert v delovni_nalogi/delovni_nalogi_gerki, isti best-effort
+// field_id-backfill vzorec kot app.js-ov "Nov delovni nalog" (znan
+// PostgREST schema-cache flake na field_id — glej tam). Brez segmentov: ti
+// se, kot pri vsakem ročno ustvarjenem nalogu brez prilepljenih FMS/
+// sample-no podatkov, dodajo kasneje na nalogu samem.
+async function createWorkOrderFromNarocilo(n) {
+  const gerkRows = n.narocila_gerki ?? [];
+  if (!gerkRows.length) { alert('Naročilo nima GERKov — dodajte vsaj enega (Uredi), preden ustvarite delovni nalog.'); return; }
+  if (!confirm(`Ustvarim delovni nalog iz naročila ${n.stevilka} (${customerName(n.customers)}, ${gerkRows.length} GERKov)?`)) return;
+
+  const { data: insertedOrder, error: orderError } = await supabase.from('delovni_nalogi').insert({
+    stranka_id: n.stranka_id,
+    tip_storitve: n.tip_storitve,
+    podrobnosti: n.opis,
+    status: 'Plan',
+    narocilo_id: n.id,
+  }).select('id, stevilka').single();
+  if (orderError) { alert('Napaka pri ustvarjanju delovnega naloga: ' + orderError.message); return; }
+
+  const { data: matchedFields } = await supabase
+    .from('fields')
+    .select('id, cadastre_id')
+    .eq('customer_id', n.stranka_id)
+    .in('cadastre_id', gerkRows.map(g => g.gerk_code));
+  const fieldIdByCode = Object.fromEntries((matchedFields || []).map(f => [f.cadastre_id, f.id]));
+
+  const { data: insertedGerks, error: gerkError } = await supabase.from('delovni_nalogi_gerki').insert(
+    gerkRows.map(g => ({ delovni_nalog_id: insertedOrder.id, gerk_code: g.gerk_code, kolicina_ha: g.kolicina_ha, lokacija: g.lokacija }))
+  ).select('id, gerk_code');
+  if (gerkError) { alert(`Delovni nalog ${insertedOrder.stevilka} je ustvarjen, a GERKi niso: ${gerkError.message}`); await loadAll(); return; }
+
+  for (const g of insertedGerks || []) {
+    const fieldId = fieldIdByCode[g.gerk_code];
+    if (!fieldId) continue;
+    const { error } = await supabase.from('delovni_nalogi_gerki').update({ field_id: fieldId }).eq('id', g.id);
+    if (error) console.warn('field_id backfill failed for', g.gerk_code, error);
+  }
+
+  alert(`Delovni nalog ${insertedOrder.stevilka} ustvarjen.`);
+  await loadAll();
+}
+
+els.narRows.addEventListener('click', e => {
+  const btn = e.target.closest('[data-action]');
+  if (!btn) return;
+  const n = narocila.find(x => x.id === btn.dataset.id);
+  if (!n) return;
+  switch (btn.dataset.action) {
+    case 'nar-edit': openNarocilaModal(n); break;
+    case 'nar-send': openNarocilaConfirmModal(n); break;
+    case 'nar-confirm': confirmNarocilo(n); break;
+    case 'nar-create-dn': createWorkOrderFromNarocilo(n); break;
+    case 'nar-delete': deleteNarocilo(n); break;
+  }
+});
+
+// ── Delovni nalogi view ──────────────────────────────────────────────
 function filteredOrders() {
   const q = els.orderSearch.value.trim().toLowerCase();
   return orders.filter(o => {
@@ -951,6 +1324,7 @@ els.subnavBtns.forEach(btn => btn.addEventListener('click', () => {
     b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
   });
   const view = btn.dataset.sledView;
+  els.viewNarocila.hidden = view !== 'narocila';
   els.viewOrders.hidden = view !== 'orders';
   els.viewSegments.hidden = view !== 'segments';
   els.viewBoxes.hidden = view !== 'boxes';

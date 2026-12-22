@@ -3718,6 +3718,10 @@ button.wlg-segmentation-icon:hover { background: var(--error-bg); }
 .fert-sort-btn { display: block; width: 100%; padding: 10px 14px; border: 0; background: transparent; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; text-align: inherit; white-space: nowrap; cursor: pointer; }
 .fert-sort-btn:hover, .fert-sort-btn:focus-visible, .fert-sort-btn--active { color: var(--blue-800); }
 
+/* Naročila — faza pred delovnim nalogom. */
+.sled-narocila-toolbar { display: flex; align-items: center; gap: var(--space-4); margin-bottom: var(--space-4); }
+.sled-narocila-status-filter { width: auto; min-width: 160px; }
+
 /* ── Gnojilni načrt: plan list + wizard ───────────────────── */
 .btn-success { background: var(--success); color: #fff; }
 .btn-success:hover:not(:disabled) { background: #15803D; }
