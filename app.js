@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // Bump alongside sw.js's CACHE constant on every push to GitHub.
-const APP_VERSION = 'v4.226';
+const APP_VERSION = 'v4.227';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 document.getElementById('appVersion').textContent = APP_VERSION;
@@ -3863,11 +3863,18 @@ function exportSelectedGerksToExcel(btn) {
   const lines = [header.map(csvField).join(';')];
   for (const g of gerks) {
     const segments = g.delovni_nalogi_vzorci || [];
+    // Ha = the GERK's own registered area on every row (same fallback as
+    // exportSelectedWorkOrdersToExcel below) — a segment only ever carries
+    // its own area_ha when it came from a KML zone import; a plain
+    // FMS/sample-no composite sample never has one, and showing blank
+    // there reads as missing data rather than "not zone-segmented"
+    // (Matej, 2026-12-23).
+    const gHa = g.kolicina_ha != null ? g.kolicina_ha : segments.reduce((sum, s) => sum + (Number(s.area_ha) || 0), 0);
     if (!segments.length) {
-      lines.push([wo.stevilka || '', g.gerk_code || '', '', csvHa(g.kolicina_ha)].map(csvField).join(';'));
+      lines.push([wo.stevilka || '', g.gerk_code || '', '', csvHa(gHa)].map(csvField).join(';'));
     } else {
       for (const s of segments) {
-        lines.push([wo.stevilka || '', g.gerk_code || '', s.sample_no || '', csvHa(s.area_ha)].map(csvField).join(';'));
+        lines.push([wo.stevilka || '', g.gerk_code || '', s.sample_no || '', csvHa(gHa)].map(csvField).join(';'));
       }
     }
   }

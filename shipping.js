@@ -1490,7 +1490,12 @@ function filteredSegmentRows() {
 const SEG_COLUMNS = [
   { key: 'segment',   label: 'Segment',    value: r => r.sample.sample_no },
   { key: 'nalog',     label: 'Del. nalog', value: r => r.order.stevilka },
-  { key: 'ha',        label: 'Ha',         value: r => r.sample.area_ha, num: true },
+  // Fallback to the GERK's own registered area when this segment has no
+  // area_ha of its own (only a KML zone import ever sets that) — same
+  // convention as exportSelectedOrders' gHa below and app.js's two Excel
+  // exports, so "Ha" never reads as missing just because an order wasn't
+  // zone-segmented (Matej, 2026-12-23).
+  { key: 'ha',        label: 'Ha',         value: r => r.sample.area_ha ?? r.gerk.kolicina_ha, num: true },
   { key: 'gerk',      label: 'GERK',       value: r => r.gerk.gerk_code },
   { key: 'ime',       label: 'Ime gerka',  value: r => r.gerk.fields?.name },
   { key: 'stranka',   label: 'Stranka',    value: r => customerName(r.order.customers) },
@@ -1560,10 +1565,15 @@ function renderSegmentRows() {
     return;
   }
   els.segRows.innerHTML = rows.map(({ sample: s, gerk: g, order: o }) => {
-    // Ha is the segment's own area_ha — deliberately NOT a fallback to the
-    // GERK's kolicina_ha (Matej, 2026-11-11): a GERK split into several
-    // segments has one ha per segment, not the whole GERK's.
-    const ha = s.area_ha != null ? Number(s.area_ha) : null;
+    // Ha = the segment's own area_ha where it exists (a real zone import),
+    // else the GERK's own registered area — same convention now used by
+    // both Excel exports and this screen's own CSV export (Matej,
+    // 2026-12-23, superseding the 2026-11-11 "no fallback" choice: a
+    // composite sample with no zone geometry was reading as missing data
+    // rather than "not zone-segmented"). Only engages when a segment has
+    // no measured area of its own, so an actually zone-segmented GERK
+    // (every segment has its own area_ha) is unaffected.
+    const ha = s.area_ha != null ? Number(s.area_ha) : (g.kolicina_ha != null ? Number(g.kolicina_ha) : null);
     const opts = ['<option value="">—</option>']
       .concat(SAMPLE_ACTIONS.map(a => `<option value="${esc(a)}"${s.sampling_note === a ? ' selected' : ''}>${esc(a)}</option>`))
       .join('');
