@@ -99,6 +99,7 @@ const els = {
   narSaveBtn: document.getElementById('sledNarSaveBtn'),
   narConfirmModal: document.getElementById('sledNarocilaConfirmModal'),
   narConfirmModalClose: document.getElementById('sledNarocilaConfirmModalClose'),
+  narConfirmTitle: document.getElementById('sledNarocilaConfirmModalTitle'),
   narConfirmWho: document.getElementById('sledNarocilaConfirmWho'),
   narConfirmText: document.getElementById('sledNarocilaConfirmText'),
   narConfirmSmsBtn: document.getElementById('sledNarocilaConfirmSmsBtn'),
@@ -942,6 +943,7 @@ function renderNarocila() {
     const canSend = n.status !== 'Potrjeno';
     const canConfirm = !!n.sent_at && n.status !== 'Potrjeno';
     const canCreateDn = n.status === 'Potrjeno';
+    const missingMinimax = n.status === 'Potrjeno' ? narMissingMinimaxFields(n) : [];
     return `<tr>
       <td>${esc(n.stevilka)}</td>
       <td class="fert-strong">${esc(customerName(n.customers))}</td>
@@ -955,6 +957,7 @@ function renderNarocila() {
         <button type="button" class="btn btn-secondary btn-sm" data-action="nar-edit" data-id="${esc(n.id)}">Uredi</button>
         ${canSend ? `<button type="button" class="btn btn-secondary btn-sm" data-action="nar-send" data-id="${esc(n.id)}">Pošlji potrditev</button>` : ''}
         ${canConfirm ? `<button type="button" class="btn btn-secondary btn-sm" data-action="nar-confirm" data-id="${esc(n.id)}">Potrdi</button>` : ''}
+        ${missingMinimax.length ? `<button type="button" class="btn btn-secondary btn-sm" data-action="nar-request-data" data-id="${esc(n.id)}" title="Manjka: ${esc(missingMinimax.join(', '))}">Zahtevaj podatke</button>` : ''}
         ${canCreateDn ? `<button type="button" class="btn btn-primary btn-sm" data-action="nar-create-dn" data-id="${esc(n.id)}">Kreiraj delovni nalog</button>` : ''}
         <button type="button" class="btn btn-danger btn-sm" data-action="nar-delete" data-id="${esc(n.id)}">Izbriši</button>
       </td>
@@ -1032,10 +1035,13 @@ function narSetSaveLoading(on) {
   els.narSaveBtn.querySelector('.btn-label').hidden = on;
   els.narSaveBtn.querySelector('.btn-spinner').hidden = !on;
 }
+// A real dropdown, not just an autocomplete — an empty query (focus/click
+// with nothing typed yet) lists every customer, not none; typing narrows it.
+// Single-select: one item picked sets narStrankaId, closing the list.
 function narFilterCustomers(query) {
-  if (!query) return [];
   const q = query.toLowerCase();
-  return narCustomers.filter(c => customerName(c).toLowerCase().includes(q)).slice(0, 8);
+  const list = q ? narCustomers.filter(c => customerName(c).toLowerCase().includes(q)) : narCustomers;
+  return list.slice(0, 40);
 }
 function narShowCustomerSuggestions(matches, query) {
   // "+ Dodaj novo stranko" always offered alongside any matches — this
@@ -1053,6 +1059,10 @@ function narShowCustomerSuggestions(matches, query) {
 }
 els.narStrankaInput.addEventListener('input', () => {
   els.narStrankaId.value = '';
+  const q = els.narStrankaInput.value.trim();
+  narShowCustomerSuggestions(narFilterCustomers(q), q);
+});
+els.narStrankaInput.addEventListener('focus', () => {
   const q = els.narStrankaInput.value.trim();
   narShowCustomerSuggestions(narFilterCustomers(q), q);
 });
@@ -1151,6 +1161,7 @@ els.narForm.addEventListener('submit', async e => {
   e.preventDefault();
   narHideFormFeedback();
   if (!els.narStrankaId.value) return narShowFormError('Izberite stranko iz seznama.');
+  if (!els.narCenaInput.value) return narShowFormError('Cena je obvezna.');
   const gerkRows = narGetFormGerks();
   narSetSaveLoading(true);
 
@@ -1189,19 +1200,39 @@ els.narForm.addEventListener('submit', async e => {
 });
 
 // ── Naročila: potrditveno besedilo (SMS/email) ─────────────────
-// Št. gerkov, ha, tip storitve in dogovorjena cena so obvezni podatki
-// tega besedila (Matej, 2026-12-22) — preverjeno v openNarocilaConfirmModal
-// pred odprtjem, zato tu lahko brez "?" / pogojnih delov predpostavimo,
-// da so vsi štirje že na voljo.
+// Kratko, agregirano besedilo, primerno za SMS (Matej, 2026-12-23) — brez
+// tipa storitve (ta ostane interni podatek na naročilu/nalogu), samo
+// ha/gerki/paket/cena, in osebno naslovljeno na stranko po imenu. Št.
+// gerkov, ha in cena so obvezni podatki tega besedila — preverjeno v
+// openNarocilaConfirmModal pred odprtjem, zato tu brez pogojnih delov
+// predpostavimo, da so na voljo (paket ostaja neobvezen).
 function narConfirmMessageFor(n) {
   const ha = narTotalHa(n);
   const count = (n.narocila_gerki || []).length;
-  const parts = [`Hvala za vaše naročilo. Izvedli bomo ${ha.toFixed(2)} ha na ${count} gerkih, ${n.tip_storitve}`];
+  const parts = [`Pozdravljeni, ${customerName(n.customers)}! Hvala za vaše naročilo. Izvedli bomo ${ha.toFixed(2)} ha na ${count} gerkih`];
   if (n.paket) parts.push(`, paket ${n.paket}`);
-  parts.push(`, dogovorjena cena ${Number(n.cena).toFixed(2)} € + DDV`);
-  parts.push('. Z OK potrdite pravilnost naročila in strinjanje s splošnimi pogoji objavljenimi na proagrar.si.');
+  parts.push(`, cena s popustom ${Number(n.cena).toFixed(2)} € + DDV. Z OK potrdite pravilnost naročila in strinjanje s splošnimi pogoji objavljenimi na proagrar.si.`);
   return parts.join('');
 }
+
+// ── Naročila: zahteva manjkajočih poslovnih podatkov (po OK-ju) ────
+// Kaj Minimax nujno rabi za izstavitev računa, ki ga ob "Pošlji potrditev"
+// še ne preverjamo: telefon/email + naslov sta takrat že obvezna, zato je
+// edino, kar lahko manjka na tej točki, davčna/ID za DDV številka. Nekateri
+// stari zapisi imajo namesto prave vrednosti placeholder "NA"/"/" iz
+// preteklega uvoza — to šteje kot manjkajoče, ne kot izpolnjeno.
+function narMissingMinimaxFields(n) {
+  const vat = (n.customers?.vat_number || '').trim();
+  const missing = [];
+  if (!vat || /^(na|n\/a|\/)$/i.test(vat)) missing.push('davčno/ID za DDV številko');
+  return missing;
+}
+function narDataRequestMessageFor(n, missing) {
+  return `Pozdravljeni, ${customerName(n.customers)}! Za izstavitev računa za naročilo ${n.stevilka} še potrebujemo: ${missing.join(', ')}. Prosimo, sporočite nam. Hvala!`;
+}
+
+let narConfirmMode = 'potrditev'; // 'potrditev' | 'podatki' — koga/kaj #sledNarocilaConfirmModal trenutno pošilja
+
 // Samo odpre modal in pripravi besedilo — dejansko pošiljanje je ločen
 // korak (gumb SMS/Email znotraj modala), ta funkcija sama po sebi nič ne
 // pošlje ne zapiše (Matej, 2026-12-22: "naj samo odpre modal in zgenerira
@@ -1212,7 +1243,7 @@ function openNarocilaConfirmModal(n) {
   const missing = [];
   if (!gerkCount || !(ha > 0)) missing.push('vsaj en GERK s ha (dodaj GERK — ha se izpolni samodejno iz registra)');
   if (!n.tip_storitve) missing.push('tip storitve');
-  if (n.cena == null) missing.push('dogovorjena cena');
+  if (n.cena == null) missing.push('cena');
   if (missing.length) {
     alert(`Pred pošiljanjem potrditve dopolnite (Uredi): ${missing.join(', ')}.`);
     return;
@@ -1224,9 +1255,31 @@ function openNarocilaConfirmModal(n) {
     alert(`Stranka "${customerName(n.customers)}" nima vpisanega telefona/emaila ali naslova — dopolnite podatke stranke v Strankah, preden pošljete potrditev.`);
     return;
   }
+  narConfirmMode = 'potrditev';
   narConfirmNarociloId = n.id;
+  els.narConfirmTitle.textContent = 'Pošlji potrditev';
   els.narConfirmWho.textContent = `${customerName(n.customers)} · ${phone || '—'} · ${email || '—'}`;
   els.narConfirmText.value = narConfirmMessageFor(n);
+  els.narConfirmSmsBtn.hidden = !phone;
+  els.narConfirmEmailBtn.hidden = !email;
+  showModal(els.narConfirmModal);
+}
+// Gumb se v vrstici sploh ne prikaže, če ni kaj zahtevati (glej
+// renderNarocila) — ta guard je samo za varnost.
+function openNarocilaDataRequestModal(n) {
+  const missing = narMissingMinimaxFields(n);
+  if (!missing.length) return;
+  const phone = n.customers?.phone?.trim();
+  const email = n.customers?.email?.trim();
+  if (!phone && !email) {
+    alert(`Stranka "${customerName(n.customers)}" nima vpisanega telefona ali emaila.`);
+    return;
+  }
+  narConfirmMode = 'podatki';
+  narConfirmNarociloId = n.id;
+  els.narConfirmTitle.textContent = 'Zahtevaj manjkajoče podatke';
+  els.narConfirmWho.textContent = `${customerName(n.customers)} · ${phone || '—'} · ${email || '—'}`;
+  els.narConfirmText.value = narDataRequestMessageFor(n, missing);
   els.narConfirmSmsBtn.hidden = !phone;
   els.narConfirmEmailBtn.hidden = !email;
   showModal(els.narConfirmModal);
@@ -1235,9 +1288,16 @@ function closeNarocilaConfirmModal() { hideModal(els.narConfirmModal); narConfir
 els.narConfirmModalClose.addEventListener('click', closeNarocilaConfirmModal);
 els.narConfirmModal.addEventListener('click', e => { if (e.target === els.narConfirmModal) closeNarocilaConfirmModal(); });
 
+// V 'podatki' načinu ni kaj zapisati v bazo (ni namenskega stolpca za to —
+// gre za enkraten opomnik, admin lahko po potrebi pošlje znova), zato samo
+// zapre modal; 'potrditev' način kot prej označi sent_at/sent_via/status.
 async function markNarocilaSent(via) {
   const n = narocila.find(x => x.id === narConfirmNarociloId);
   if (!n) return;
+  if (narConfirmMode === 'podatki') {
+    closeNarocilaConfirmModal();
+    return;
+  }
   const { error } = await supabase.from('narocila').update({
     sent_at: new Date().toISOString(),
     sent_via: via,
@@ -1256,7 +1316,8 @@ els.narConfirmSmsBtn.addEventListener('click', () => {
 els.narConfirmEmailBtn.addEventListener('click', () => {
   const n = narocila.find(x => x.id === narConfirmNarociloId);
   if (!n?.customers?.email) return;
-  window.location.href = `mailto:${n.customers.email.trim()}?subject=${encodeURIComponent(`Potrditev naročila ${n.stevilka}`)}&body=${encodeURIComponent(els.narConfirmText.value)}`;
+  const subject = narConfirmMode === 'podatki' ? `Dopolnitev podatkov — naročilo ${n.stevilka}` : `Potrditev naročila ${n.stevilka}`;
+  window.location.href = `mailto:${n.customers.email.trim()}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(els.narConfirmText.value)}`;
   markNarocilaSent('email');
 });
 
@@ -1327,6 +1388,7 @@ els.narRows.addEventListener('click', e => {
     case 'nar-edit': openNarocilaModal(n); break;
     case 'nar-send': openNarocilaConfirmModal(n); break;
     case 'nar-confirm': confirmNarocilo(n); break;
+    case 'nar-request-data': openNarocilaDataRequestModal(n); break;
     case 'nar-create-dn': createWorkOrderFromNarocilo(n); break;
     case 'nar-delete': deleteNarocilo(n); break;
   }
