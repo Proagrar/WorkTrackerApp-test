@@ -259,14 +259,14 @@ async function loadAll() {
     supabase.from('mm_customers').select('minimax_id, name, vat_identification_number, tax_number'),
     supabase.from('narocila')
       .select(`id, stevilka, stranka_id, tip_storitve, opis, paket, cena, status, sent_at, sent_via, confirmed_at, created_at,
-        customers(naziv, company_name, contact_name, phone, email, address_street, address_city, address_post_code, country),
+        customers(naziv, company_name, contact_name, phone, email, address_street, address_city, address_post_code, country, vat_number),
         narocila_gerki(id, gerk_code, kolicina_ha, lokacija)`)
       .order('created_at', { ascending: false }),
     // Standalone fetch (not joined off delovni_nalogi, unlike the customers
     // above) — a naročilo's stranka picker needs every customer, including
     // ones with no delovni_nalog yet at all.
     supabase.from('customers')
-      .select('id, naziv, company_name, contact_name, phone, email, address_street, address_city, address_post_code, country')
+      .select('id, naziv, company_name, contact_name, phone, email, address_street, address_city, address_post_code, country, vat_number')
       .is('deleted_at', null)
       .order('naziv'),
   ]);
@@ -2534,7 +2534,7 @@ window.sledenjeClearSelections = () => {
 // rather than trying to pass the whole object across the module boundary.
 window.sledenjeNarocilaCustomerCreated = async (id) => {
   const { data } = await supabase.from('customers')
-    .select('id, naziv, company_name, contact_name, phone, email, address_street, address_city, address_post_code, country')
+    .select('id, naziv, company_name, contact_name, phone, email, address_street, address_city, address_post_code, country, vat_number')
     .eq('id', id).single();
   if (!data) return;
   narCustomers.push(data);
